@@ -201,7 +201,7 @@ static NSAttributedString *RMCoverButtonTitle(NSString *title, CGFloat pointSize
     biometricContent.translatesAutoresizingMaskIntoConstraints = NO;
     biometricContent.orientation = NSUserInterfaceLayoutOrientationVertical;
     biometricContent.alignment = NSLayoutAttributeCenterX;
-    biometricContent.spacing = 2.0;
+    biometricContent.spacing = 10.0;
     [biometricContent addArrangedSubview:biometricIcon];
     [biometricContent addArrangedSubview:biometricLabel];
     [biometricCard addSubview:biometricContent];
