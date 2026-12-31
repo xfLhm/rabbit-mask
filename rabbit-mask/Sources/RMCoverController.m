@@ -101,6 +101,8 @@ static NSAttributedString *RMCoverButtonTitle(NSString *title, CGFloat pointSize
 @property (nonatomic, strong) RMPinDotsView *dotsView;
 @property (nonatomic, strong) NSTextField *messageLabel;
 @property (nonatomic, strong) NSTextField *promptLabel;
+@property (nonatomic, strong) NSView *biometricCard;
+@property (nonatomic, strong) NSTextField *biometricLabel;
 @property (nonatomic, strong) NSButton *biometricButton;
 @property (nonatomic, strong) NSButton *pinFallbackButton;
 - (void)setPINCount:(NSUInteger)count;
@@ -174,23 +176,62 @@ static NSAttributedString *RMCoverButtonTitle(NSString *title, CGFloat pointSize
     NSImage *touchIDImage = [NSImage imageWithSystemSymbolName:@"touchid" accessibilityDescription:@"Touch ID"];
     touchIDImage = [touchIDImage imageWithSymbolConfiguration:
         [NSImageSymbolConfiguration configurationWithPointSize:44.0 weight:NSFontWeightRegular]];
+    NSImageView *biometricIcon = [NSImageView imageViewWithImage:touchIDImage];
+    biometricIcon.translatesAutoresizingMaskIntoConstraints = NO;
+    biometricIcon.imageScaling = NSImageScaleProportionallyUpOrDown;
+    biometricIcon.contentTintColor = RMCoverIvory(0.93);
+    biometricIcon.accessibilityLabel = @"Touch ID";
+
+    NSTextField *biometricLabel = [NSTextField labelWithString:@"点这里，或按空格键使用 Touch ID"];
+    biometricLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    biometricLabel.font = [NSFont systemFontOfSize:16.0 weight:NSFontWeightMedium];
+    biometricLabel.textColor = RMCoverIvory(0.96);
+    biometricLabel.alignment = NSTextAlignmentCenter;
+    self.biometricLabel = biometricLabel;
+
+    NSView *biometricCard = [[NSView alloc] initWithFrame:NSZeroRect];
+    biometricCard.translatesAutoresizingMaskIntoConstraints = NO;
+    biometricCard.wantsLayer = YES;
+    biometricCard.layer.cornerRadius = 16.0;
+    biometricCard.layer.backgroundColor = RMCoverIvory(0.10).CGColor;
+    biometricCard.hidden = YES;
+    self.biometricCard = biometricCard;
+
+    NSStackView *biometricContent = [[NSStackView alloc] initWithFrame:NSZeroRect];
+    biometricContent.translatesAutoresizingMaskIntoConstraints = NO;
+    biometricContent.orientation = NSUserInterfaceLayoutOrientationVertical;
+    biometricContent.alignment = NSLayoutAttributeCenterX;
+    biometricContent.spacing = 2.0;
+    [biometricContent addArrangedSubview:biometricIcon];
+    [biometricContent addArrangedSubview:biometricLabel];
+    [biometricCard addSubview:biometricContent];
+
     RMCoverActionButton *biometricButton = [[RMCoverActionButton alloc] initWithFrame:NSZeroRect];
     biometricButton.translatesAutoresizingMaskIntoConstraints = NO;
     biometricButton.bordered = NO;
+    biometricButton.transparent = YES;
+    biometricButton.title = @"";
     biometricButton.refusesFirstResponder = YES;
     biometricButton.target = self;
     biometricButton.action = @selector(biometricButtonClicked:);
-    biometricButton.image = touchIDImage;
-    biometricButton.imagePosition = NSImageAbove;
-    biometricButton.imageScaling = NSImageScaleProportionallyUpOrDown;
-    biometricButton.contentTintColor = RMCoverIvory(0.93);
-    biometricButton.attributedTitle = RMCoverButtonTitle(@"点这里，或按空格键使用 Touch ID", 16.0);
+    biometricButton.imagePosition = NSNoImage;
     biometricButton.accessibilityLabel = @"使用 Touch ID 解锁";
-    biometricButton.wantsLayer = YES;
-    biometricButton.layer.cornerRadius = 16.0;
-    biometricButton.layer.backgroundColor = RMCoverIvory(0.10).CGColor;
-    biometricButton.hidden = YES;
+    [biometricCard addSubview:biometricButton];
     self.biometricButton = biometricButton;
+    [NSLayoutConstraint activateConstraints:@[
+        [biometricIcon.widthAnchor constraintEqualToConstant:54.0],
+        [biometricIcon.heightAnchor constraintEqualToConstant:48.0],
+        [biometricContent.centerXAnchor constraintEqualToAnchor:biometricCard.centerXAnchor],
+        [biometricContent.centerYAnchor constraintEqualToAnchor:biometricCard.centerYAnchor],
+        [biometricContent.leadingAnchor constraintGreaterThanOrEqualToAnchor:biometricCard.leadingAnchor constant:16.0],
+        [biometricContent.trailingAnchor constraintLessThanOrEqualToAnchor:biometricCard.trailingAnchor constant:-16.0],
+        [biometricContent.topAnchor constraintGreaterThanOrEqualToAnchor:biometricCard.topAnchor constant:10.0],
+        [biometricContent.bottomAnchor constraintLessThanOrEqualToAnchor:biometricCard.bottomAnchor constant:-10.0],
+        [biometricButton.leadingAnchor constraintEqualToAnchor:biometricCard.leadingAnchor],
+        [biometricButton.trailingAnchor constraintEqualToAnchor:biometricCard.trailingAnchor],
+        [biometricButton.topAnchor constraintEqualToAnchor:biometricCard.topAnchor],
+        [biometricButton.bottomAnchor constraintEqualToAnchor:biometricCard.bottomAnchor],
+    ]];
 
     self.promptLabel = [NSTextField labelWithString:@"输入 4 位 PIN 解锁"];
     self.promptLabel.font = [NSFont systemFontOfSize:16.0 weight:NSFontWeightMedium];
@@ -226,7 +267,7 @@ static NSAttributedString *RMCoverButtonTitle(NSString *title, CGFloat pointSize
     [stack addArrangedSubview:nameLabel];
     [stack addArrangedSubview:headlineLabel];
     [stack addArrangedSubview:subLabel];
-    [stack addArrangedSubview:self.biometricButton];
+    [stack addArrangedSubview:self.biometricCard];
     [stack addArrangedSubview:self.promptLabel];
     [stack addArrangedSubview:self.dotsView];
     [stack addArrangedSubview:self.pinFallbackButton];
@@ -240,8 +281,8 @@ static NSAttributedString *RMCoverButtonTitle(NSString *title, CGFloat pointSize
         [stack.trailingAnchor constraintLessThanOrEqualToAnchor:self.trailingAnchor constant:-24.0],
         [self.dotsView.widthAnchor constraintEqualToConstant:118.0],
         [self.dotsView.heightAnchor constraintEqualToConstant:24.0],
-        [self.biometricButton.widthAnchor constraintGreaterThanOrEqualToConstant:360.0],
-        [self.biometricButton.heightAnchor constraintEqualToConstant:112.0],
+        [self.biometricCard.widthAnchor constraintEqualToConstant:360.0],
+        [self.biometricCard.heightAnchor constraintEqualToConstant:112.0],
         [self.pinFallbackButton.widthAnchor constraintGreaterThanOrEqualToConstant:176.0],
         [self.pinFallbackButton.heightAnchor constraintEqualToConstant:36.0],
     ]];
@@ -262,9 +303,8 @@ static NSAttributedString *RMCoverButtonTitle(NSString *title, CGFloat pointSize
 }
 
 - (void)showBiometricReady {
-    self.biometricButton.hidden = NO;
-    self.biometricButton.attributedTitle =
-        RMCoverButtonTitle(@"点这里，或按空格键使用 Touch ID", 16.0);
+    self.biometricCard.hidden = NO;
+    self.biometricLabel.stringValue = @"点这里，或按空格键使用 Touch ID";
     self.biometricButton.accessibilityLabel = @"使用 Touch ID 解锁";
     self.promptLabel.hidden = YES;
     self.pinFallbackButton.hidden = NO;
@@ -272,9 +312,8 @@ static NSAttributedString *RMCoverButtonTitle(NSString *title, CGFloat pointSize
 }
 
 - (void)showBiometricPrompt {
-    self.biometricButton.hidden = NO;
-    self.biometricButton.attributedTitle =
-        RMCoverButtonTitle(@"请按系统提示验证指纹", 16.0);
+    self.biometricCard.hidden = NO;
+    self.biometricLabel.stringValue = @"请按系统提示验证指纹";
     self.biometricButton.accessibilityLabel = @"Touch ID 验证进行中";
     self.promptLabel.hidden = YES;
     self.pinFallbackButton.hidden = NO;
@@ -282,7 +321,7 @@ static NSAttributedString *RMCoverButtonTitle(NSString *title, CGFloat pointSize
 }
 
 - (void)showPINEntry {
-    self.biometricButton.hidden = YES;
+    self.biometricCard.hidden = YES;
     self.promptLabel.stringValue = @"输入 4 位 PIN 解锁";
     self.promptLabel.hidden = NO;
     self.pinFallbackButton.hidden = YES;

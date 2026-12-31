@@ -88,6 +88,58 @@ static NSButton *FindButtonByAccessibilityLabel(NSView *view, NSString *label) {
     return nil;
 }
 
+static NSTextField *FindLabelContainingText(NSView *view, NSString *text) {
+    if ([view isKindOfClass:[NSTextField class]] &&
+        [(NSTextField *)view stringValue] &&
+        [[(NSTextField *)view stringValue] containsString:text]) {
+        return (NSTextField *)view;
+    }
+    for (NSView *subview in view.subviews) {
+        NSTextField *label = FindLabelContainingText(subview, text);
+        if (label) {
+            return label;
+        }
+    }
+    return nil;
+}
+
+static BOOL CardHasVisibleFittedLabel(NSView *card, NSString *text) {
+    if (!card) {
+        return NO;
+    }
+    NSTextField *label = FindLabelContainingText(card, text);
+    if (!label || label.hidden || label.alphaValue <= 0.0) {
+        return NO;
+    }
+    NSRect labelRect = [label convertRect:label.bounds toView:card];
+    NSRect allowed = NSInsetRect(card.bounds, -0.5, -0.5);
+    if (!NSContainsRect(allowed, labelRect)) {
+        return NO;
+    }
+    NSSize intrinsic = label.intrinsicContentSize;
+    return labelRect.size.width + 0.5 >= intrinsic.width &&
+           labelRect.size.height + 0.5 >= intrinsic.height;
+}
+
+static BOOL ButtonCoversCard(NSButton *button) {
+    NSView *card = button.superview;
+    if (!card) {
+        return NO;
+    }
+    return NSWidth(button.frame) + 0.5 >= NSWidth(card.bounds) &&
+           NSHeight(button.frame) + 0.5 >= NSHeight(card.bounds);
+}
+
+static BOOL ButtonIsHitAtCardCenter(NSButton *button, NSView *rootView) {
+    NSView *card = button.superview;
+    if (!card) {
+        return NO;
+    }
+    NSPoint center = NSMakePoint(NSMidX(card.bounds), NSMidY(card.bounds));
+    NSView *hit = [rootView hitTest:[card convertPoint:center toView:rootView]];
+    return hit == button || [hit isDescendantOf:button];
+}
+
 int main(void) {
     __block int exitCode = 1;
     __block BOOL started = NO;
@@ -103,6 +155,10 @@ int main(void) {
     __block BOOL readyModeOK = NO;
     __block BOOL activeModeOK = NO;
     __block BOOL readyModeRestoredOK = NO;
+    __block BOOL readyLabelFits = NO;
+    __block BOOL activeLabelFits = NO;
+    __block BOOL hitAreaCoversCard = NO;
+    __block BOOL hitTestReachesButton = NO;
     __block RMCoverInputMode lastInputMode = RMCoverInputModeBlocked;
     @autoreleasepool {
         NSApplication *app = [NSApplication sharedApplication];
@@ -162,29 +218,38 @@ int main(void) {
                    lowered, restored, (unsigned long)coverWindows.count);
 
             NSView *view = coverWindows.firstObject.contentView;
+            NSButton *biometricButton = FindButtonByAccessibilityLabel(view, @"使用 Touch ID 解锁");
             NSEvent *spaceDown = MakeKeyEvent(NSEventTypeKeyDown, 49, @" ");
             NSEvent *spaceUp = MakeKeyEvent(NSEventTypeKeyUp, 49, @" ");
             [view keyUp:spaceUp];
             BOOL pinOnlyIgnoredKey = delegate.biometricRequests == 0;
             [cover showBiometricReadyWithMessage:@""];
+            [view layoutSubtreeIfNeeded];
             readyModeOK = lastInputMode == RMCoverInputModeBiometricReady;
+            readyLabelFits = CardHasVisibleFittedLabel(
+                biometricButton.superview, @"点这里，或按空格键使用 Touch ID");
             [view keyDown:spaceDown];
             BOOL downDidNotTrigger = delegate.biometricRequests == 0;
             [view keyUp:spaceUp];
             BOOL keyUpTriggeredOnce = delegate.biometricRequests == 1;
             [cover showBiometricPrompt];
+            [view layoutSubtreeIfNeeded];
             activeModeOK = lastInputMode == RMCoverInputModeBiometricActive;
+            activeLabelFits = CardHasVisibleFittedLabel(
+                biometricButton.superview, @"请按系统提示验证指纹");
             [view keyUp:spaceUp];
             BOOL activeIgnoredKey = delegate.biometricRequests == 1;
             [cover showBiometricReadyWithMessage:@""];
+            [view layoutSubtreeIfNeeded];
             readyModeRestoredOK = lastInputMode == RMCoverInputModeBiometricReady;
+            hitAreaCoversCard = ButtonCoversCard(biometricButton);
+            hitTestReachesButton = ButtonIsHitAtCardCenter(biometricButton, view);
             keyTriggerOK = pinOnlyIgnoredKey && downDidNotTrigger &&
                            keyUpTriggeredOnce && activeIgnoredKey;
             printf("keyTrigger=%d pinOnlyIgnored=%d downIgnored=%d keyUpCount=%ld activeIgnored=%d\n",
                    keyTriggerOK, pinOnlyIgnoredKey, downDidNotTrigger,
                    (long)delegate.biometricRequests, activeIgnoredKey);
 
-            NSButton *biometricButton = FindButtonByAccessibilityLabel(view, @"使用 Touch ID 解锁");
             NSButton *pinButton = FindButtonByAccessibilityLabel(view, @"改用 4 位 PIN 解锁");
             firstMouseOK = biometricButton != nil &&
                            [biometricButton acceptsFirstMouse:nil];
@@ -199,6 +264,9 @@ int main(void) {
                    (long)delegate.pinFallbackRequests);
             printf("inputModes initialPIN=%d ready=%d active=%d restored=%d\n",
                    initialPINModeOK, readyModeOK, activeModeOK, readyModeRestoredOK);
+            printf("layout readyLabel=%d activeLabel=%d hitArea=%d hitTest=%d\n",
+                   readyLabelFits, activeLabelFits, hitAreaCoversCard,
+                   hitTestReachesButton);
         });
 
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.1 * NSEC_PER_SEC)),
@@ -241,7 +309,8 @@ int main(void) {
                         clickBiometricOK && clickPINOK && firstMouseOK &&
                         focusStolen && pinEnteredWithoutFocus && focusRecovered &&
                         initialPINModeOK && readyModeOK && activeModeOK &&
-                        readyModeRestoredOK;
+                        readyModeRestoredOK && readyLabelFits && activeLabelFits &&
+                        hitAreaCoversCard && hitTestReachesButton;
             printf("after correct: covering=%d unlocked=%d failedAttempts=%ld submissions=%ld\n",
                    cover.isCovering,
                    delegate.unlocked,
