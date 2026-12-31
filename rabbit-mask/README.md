@@ -1,14 +1,26 @@
-# 兔子遮罩 — 0.2.2
+# 兔子遮罩 — 0.3.1
 
 这是一个原生 macOS 小工具：不占用全局快捷键，不需要账号，不联网，所有数据保存在本机。
 
-本机已经构建并安装到 `/Applications/兔子遮罩.app`（版本 0.2.2，ad-hoc 签名的 CDHash 以 `fe9b74b…` 开头）。源码在 `Sources/`。旧的 `dist/兔子遮罩-0.1.1.zip` 保留作回滚备份，当前版本的压缩备份是 `dist/兔子遮罩-0.2.2.zip`。
+本机已经固定签名并安装到 `/Applications/兔子遮罩.app`（版本 0.3.1，签名身份 `RabbitMask Local Signing`）。源码在 `Sources/`，公开仓库在 [xfLhm/rabbit-mask](https://github.com/xfLhm/rabbit-mask)。0.2.2 及更早的 ad-hoc 签名只使用各次构建的 CDHash；0.3.0 起改用固定证书，权限 identity 不再随构建变化。
 
 > 当前机器是 Apple M3 Pro / macOS 26.4.1（MacBook Pro，带 Touch ID）。本版用 Objective-C + clang 实现，没有安装 Xcode 或新的大型依赖。
 
 ![兔子遮罩 0.2.2 图标](Resources/AppIcon-1024.png)
 
-## 本版更新
+## 0.3.x：固定签名与自动更新
+
+- **固定签名身份**：`scripts/setup_signing.sh` 在本机登录钥匙串创建仅用于代码签名的 `RabbitMask Local Signing`。私钥不离开钥匙串；仓库只保存公开证书 `signing/rabbitmask-local-signing.cer` 和预期 requirement `signing/expected-requirement.txt`。`build.sh` 默认使用该身份，并校验签名完整性及 requirement；缺失或不匹配时拒绝发布构建，不会偷偷退回 ad-hoc。
+- **一次性权限迁移**：从 ad-hoc 的 0.2.2 升级到固定签名的 0.3.0 时，系统会把它视为新身份，这是唯一一次需要重新授权的迁移。迁移后日常更新不调用 `tccutil`，不清除辅助功能或输入监控授权，不重建证书。
+- **本机自动更新**：应用只读本机更新源，不联网。`release.sh` 先测试、固定签名构建、提交并推送源码和标签，原子写入 `RabbitMask-X.Y.Z-N.zip`，最后原子写 `manifest.json`。应用发现更高的 build 后，验证清单、Bundle ID、版本、SHA-256，并在私有暂存目录解压；候选包必须按当前运行应用自己的 designated requirement 通过完整签名验证。ad-hoc、其他证书、损坏或版本不符的包都会被拒绝。
+- **不会在遮挡中切换**：只有未遮挡、没有 Touch ID 验证流程、设置窗口和模态窗口都关闭且短暂空闲时才安装。正在遮挡时状态栏菜单只显示“更新已就绪，解除遮挡后自动安装”。切换期间到达的遮挡请求会排队，由切换成功后的新实例处理。
+- **原子切换与回退**：应用先保存上一版到更新目录的 `Previous/`，用同文件系统的原子交换放入新版，再以一次性交接令牌启动新实例。新实例不自动进入遮挡，稳定初始化后写入健康确认；旧实例收到匹配 PID 和 build 的确认才退出。启动失败、崩溃或十五秒内未确认时，旧实例终止新进程并原子换回旧包，继续使用当前版本。成功交接后保留上一版，可用 `scripts/restore_previous.sh` 在应用关闭时人工恢复。
+- **状态可见**：菜单栏兔子剪影的菜单里会显示当前版本、正在准备更新、等待解除遮挡或更新失败等状态；更新日志可在系统统一日志中按 `local.rabbitmask` 查看。
+- **通知中心小组件与视频壁纸仍未实现**；自动更新没有引入网络访问或新的系统权限。
+
+完整设计、清单格式、失败恢复和限制见仓库根目录的 [04-热更新与固定签名方案.md](../04-热更新与固定签名方案.md)。后续 AI 的强制流程见 [AGENTS.md](../AGENTS.md)。
+
+## 0.2.2 的界面与解锁改动（历史）
 
 - **0.2.2 按键触发指纹**：进入遮挡后不再自动请求 Touch ID，遮罩可以一直等待；回来后按一次空格键（回车也可以）才显示系统 Touch ID 窗口。应用不再设置 30 秒超时，指纹未通过、取消或系统窗口结束后只回到“按空格键使用 Touch ID”的待命提示，仍可继续用指纹，不会强制切到 PIN。
 - **沿用 0.2.1 的窗口修复**：指纹验证进行时，遮罩临时降到系统认证窗口下方，但仍盖住普通应用、桌面、Dock 和菜单栏，所以系统确认窗能显示并获得焦点；验证成功、失败、取消或系统窗口结束后立刻恢复最高层。只在这段时间放行左键以操作系统按钮，键盘、右键和滚轮限制不变。
@@ -70,7 +82,7 @@
   - 监听屏幕变化，自动新增/删除/调整遮罩窗口；新增窗口会继承当前是指纹等待还是 PIN 输入界面。
   - 遮挡中再次收到打开、URL 或菜单请求，只重新置前，不解锁、不弹设置、不重复建窗，也不重复发起 Touch ID。Touch ID 系统窗口正在显示时不会抢走它的焦点，避免再次出现认证被取消的问题。
 
-## 当前最小版没有做
+## 当前版本没有做
 
 - **通知中心小组件未实现。** WidgetKit 需要 SwiftUI/Swift；本机 Swift 工具链与 SDK 内置模块版本不匹配，在“不装大依赖”的前提下无法编译 Swift。当前只保留了 `rabbitmask://cover` 入口，等工具链修好后可以继续做。
 - 视频壁纸、多种壁纸预设、壁纸选择界面未实现，只有内置暗色流动背景。
@@ -86,6 +98,15 @@
 
 所以本版继续使用现有 `clang` 直接编译 Objective-C，不安装 Xcode。若以后要做小组件或改用完整 Swift 方案，需要先修复工具链（重装匹配的 Command Line Tools，或安装完整 Xcode；后二者可能占用较大空间，需先评估磁盘）。
 
+首次在本机建立固定签名身份（已建立时只会校验，不会重建；创建步骤需要把证书和私钥导入登录钥匙串）：
+
+```bash
+cd rabbit-mask
+./scripts/setup_signing.sh --check
+# 仅全新机器、且确认没有旧签名身份时才执行一次：
+# ./scripts/setup_signing.sh --create
+```
+
 构建：
 
 ```bash
@@ -93,7 +114,7 @@ cd rabbit-mask
 ./build.sh
 ```
 
-`./build.sh` 会把产物写到 `dist/兔子遮罩.app`，复制图标和遮罩剪影资源，并自动做本地 ad-hoc 签名和校验。它会链接系统 `LocalAuthentication` 框架；不会新增第三方依赖。
+`./build.sh` 会把产物写到 `dist/兔子遮罩.app`，复制图标和遮罩剪影资源，默认用 `RabbitMask Local Signing` 做固定签名，并校验完整性和 `signing/expected-requirement.txt`。它会链接系统 `LocalAuthentication`/`Security` 框架，使用系统 CommonCrypto，不新增第三方依赖。缺少固定身份时构建失败；`./build.sh --adhoc` 仅用于不发布的开发调试，自动更新会拒绝这种构建。
 
 只有修改兔子图形时才需要重新生成图标。脚本使用 Pillow、NumPy 和系统 `iconutil`，生成文件已经保存在 `Resources/`，日常构建不需要运行它：
 
@@ -101,29 +122,25 @@ cd rabbit-mask
 python3 scripts/generate_icons.py
 ```
 
-安装/更新到应用程序文件夹（让聚焦搜索更稳定地找到，并保证只保留一份）：
+正常发布新版本使用（要求 `main` 工作区干净，且本地不落后 GitHub）：
 
 ```bash
-rm -rf "/Applications/兔子遮罩.app"
-ditto "dist/兔子遮罩.app" "/Applications/兔子遮罩.app"
-rm -rf "dist/兔子遮罩.app"
+./scripts/release.sh 0.3.2 "这次更新的说明"
 ```
 
-安装后删除 `dist/` 里的 `.app`，只保留压缩备份，否则 Spotlight 会搜出两份同名应用，授权时容易给错副本。不要从桌面或 `.build` 里的临时副本运行。
+脚本会运行测试、固定签名构建、递增版本和 build、提交版本并打标签、推送 GitHub，然后把签名压缩包和清单发布到 `~/Library/Application Support/RabbitMask/Updates/`。应用正在运行时交给应用在未遮挡时自动切换；应用没运行时由脚本验证后直接原子安装。不要手动删除 `/Applications/兔子遮罩.app` 来升级，也不要从桌面、`.build` 或 `dist/` 的副本长期运行；正式副本固定为 `/Applications/兔子遮罩.app`。
 
-**重要：重新构建后 ad-hoc 签名哈希会变化，旧授权会失效。** macOS 可能仍把辅助功能或输入监控里的旧“兔子遮罩”开关显示为打开，但系统会拒绝新版本，系统日志里能看到 `Failed to match existing code requirement ... kTCCServiceAccessibility` 并列出不同 CDHash。这不是重启应用能解决的；需要清掉旧授权记录再对新版本重新授权：
+从 ad-hoc 旧版迁移到固定签名版是唯一需要重新授权的情况：退出旧进程并安装新版本后，只在这次迁移清理旧的 `Accessibility`/`ListenEvent` 记录，再在“系统设置 → 隐私与安全性 → 辅助功能”和“输入监控”里允许新版本。此后普通更新、自动更新和 `scripts/restore_previous.sh` 回退都沿用同一签名身份，**不要再运行 `tccutil reset`**。如果以后误删了更新器保存的上一版，旧格式的 ad-hoc 备份也不能替代固定签名回退。
 
-```bash
-tccutil reset Accessibility local.rabbitmask
-tccutil reset ListenEvent local.rabbitmask
-```
+回退和私钥注意事项：
 
-当前 0.2.2 已执行过上面两条重置。接下来打开 `/Applications/兔子遮罩.app`，点“请求辅助功能权限”，在“系统设置 → 隐私与安全性 → 辅助功能”里打开新出现的“兔子遮罩”开关。如果系统还要求“输入监控”，在那里也打开“兔子遮罩”。授权后从左上角“兔子遮罩”菜单退出，再重新打开应用。Touch ID 本身不需要额外的系统隐私权限，但 ad-hoc 构建仍然需要完成这一步才能启用遮挡和输入拦截。
+- 自动更新成功前会保留当前版本到更新目录的 `Previous/`；应用关闭后可运行 `./scripts/restore_previous.sh` 恢复同一签名的上一版。
+- 登录钥匙串里的签名私钥不能丢，也不能被脚本重建。换机器或删除私钥后，必须在新的钥匙串恢复原私钥，否则下次授权会重新要求你允许；公开仓库不包含私钥。
 
 ## 首次使用
 
 1. 用聚焦搜索（`⌘空格`）输入“兔子遮罩”并打开，或打开 `/Applications/兔子遮罩.app`。
-2. 在“兔子遮罩 设置”窗口里点“请求辅助功能权限”，然后在“系统设置 → 隐私与安全性 → 辅助功能”里打开“兔子遮罩”的开关。**授权后从左上角“兔子遮罩”菜单选择“退出兔子遮罩”，再重新打开“兔子遮罩”**；临时签名应用经常需要新进程才会识别新授权。遮挡时需要它来拦截键盘和鼠标；如果“输入监控”里也出现“兔子遮罩”，一并打开。
+2. 在“兔子遮罩 设置”窗口里点“请求辅助功能权限”，然后在“系统设置 → 隐私与安全性 → 辅助功能”里打开“兔子遮罩”的开关。**授权后从左上角“兔子遮罩”菜单选择“退出兔子遮罩”，再重新打开“兔子遮罩”**，让新进程读取刚授予的权限。固定签名迁移后的首次授权需要这一步；之后自动更新不需要重新授权。遮挡需要它来拦截键盘和鼠标；如果“输入监控”里也出现“兔子遮罩”，一并打开。
 3. 设置 4 位数字 PIN，输入两次，点“保存 PIN”。设置窗口里的 Touch ID 复选框默认已勾选；如果状态不是“可用”，先看下面一行提示。
 4. 关闭设置窗口。
 5. 再次用聚焦搜索打开“兔子遮罩”，或点左上角菜单、Dock 菜单、右上角兔子剪影 → “立即遮挡”。已设置 PIN 且已授权时，打开应用就会直接遮挡。
@@ -145,7 +162,7 @@ tccutil reset ListenEvent local.rabbitmask
 
 常见原因和按顺序排查：
 
-1. **授权给了旧版本/另一份副本。** ad-hoc 签名应用每次重建后 CDHash 都会变化，旧授权记录不再匹配（系统日志：`Failed to match existing code requirement`，并列出旧/新两个 CDHash）。这时只重启没用：先在辅助功能列表选中旧的“兔子遮罩”条目点“−”删除，或在终端运行 `tccutil reset Accessibility local.rabbitmask`，再对当前 `/Applications/兔子遮罩.app` 重新点“请求辅助功能权限”并打开开关。安装 0.2.2 后已再次重置；0.1.1 的 CDHash 是 `ab757f…`，有指纹焦点问题的 0.2.0 是 `5d409cf…`，首次修复的 0.2.1 是 `616d23d…`，当前 0.2.2 是 `fe9b74b…`。
+1. **还停留在 ad-hoc 旧版，或授权给了另一份副本。** 0.2.2 及更早的 ad-hoc 签名按每次构建的 CDHash 识别，任意重建都会让旧授权失效；所以从 0.2.2 迁移到固定签名 0.3.0 时，需要在关闭旧版、装入固定签名版后重新授权一次。0.3.x 使用 `RabbitMask Local Signing` 的固定 requirement，正常升级不改变身份；如果当前仍显示未授权，先确认运行的是 `/Applications/兔子遮罩.app` 且版本是 0.3.x，不要用 `tccutil reset` 去试探。真正需要重新授权的情况只有：首次从 ad-hoc 迁移、换了证书或私钥丢失后重新生成身份、或换了另一份签名副本。
 2. **当前进程启动早于授权。** 开关打开后，从左上角“兔子遮罩”菜单 → “退出兔子遮罩”，再重新打开应用；授权缓存通常要新进程才会刷新。
 3. **还缺“输入监控”权限。** 如果遮挡时提示“无法拦截输入”，到“系统设置 → 隐私与安全性 → 输入监控”里确认“兔子遮罩”已打开；没有的话点“+”添加 `/Applications/兔子遮罩.app`。
 4. 仍然不行就告诉开发者；可以进一步改成用实际创建 `CGEventTap` 的结果来判断权限，而不是依赖 `AXIsProcessTrusted()` 的缓存值。
@@ -158,7 +175,7 @@ tccutil reset ListenEvent local.rabbitmask
 2. 删除配置文件：`~/Library/Application Support/RabbitMask/config.json`（需要同时重置冷却状态时，可以删除整个 `RabbitMask` 目录）。
 3. 重新打开“兔子遮罩”，设置新 PIN。Touch ID 设置开关在 `NSUserDefaults` 中，不受删除配置文件影响。
 
-## 验证情况（2026-12-30）
+## 验证情况（2026-12-30，0.2.2 历史记录）
 
 已做：
 
@@ -187,20 +204,28 @@ tccutil reset ListenEvent local.rabbitmask
 ```text
 rabbit-mask/
 ├── README.md
-├── build.sh                   # 构建 dist/兔子遮罩.app（含图标资源）
-├── test.sh                    # PIN + 指纹协调器自动测试；加 --cover 再跑遮罩冒烟测试
+├── build.sh                   # 固定签名构建 dist/兔子遮罩.app（含图标资源和 requirement 校验）
+├── test.sh                    # PIN、指纹、更新器自动测试；加 --cover 再跑遮罩冒烟测试
 ├── Resources/
 │   ├── Info.plist
 │   ├── AppIcon.icns           # 16–1024 px 的 macOS 应用图标
 │   ├── AppIcon-1024.png       # 图标预览 / 生成母图
 │   └── RabbitMark.png         # 遮罩顶部的透明兔子剪影模板
+├── signing/
+│   ├── rabbitmask-local-signing.cer  # 本机固定身份的公开证书，不含私钥
+│   └── expected-requirement.txt      # 构建和发布校验的固定 requirement
 ├── scripts/
-│   └── generate_icons.py      # Pillow + NumPy 绘制并调用 iconutil（仅改图时需要）
+│   ├── generate_icons.py      # Pillow + NumPy 绘制并调用 iconutil（仅改图时需要）
+│   ├── setup_signing.sh       # 创建或校验本机固定签名身份
+│   ├── release.sh             # 测试、固定签名构建、推送 Git 并发布本机更新
+│   ├── install_release.sh     # 应用关闭时验证并原子安装构建产物
+│   ├── restore_previous.sh    # 应用关闭时恢复上一份同签名版本
+│   └── swap_apps.py           # 同卷应用目录原子交换辅助脚本
 ├── docs/
-│   └── cover-0.2.2.png        # 本版遮罩的待命界面离屏预览
+│   └── cover-0.2.2.png        # 0.2.2 遮罩的待命界面离屏预览（历史图片）
 ├── Sources/
 │   ├── main.m
-│   ├── RMAppDelegate.h/.m      # 编排遮挡、PIN 与指纹解锁流程
+│   ├── RMAppDelegate.h/.m      # 编排遮挡、PIN、指纹解锁和更新安全闸门
 │   ├── RMCoverController.h/.m  # 遮罩窗口、PIN 界面与状态切换
 │   ├── RMAmbientBackgroundView.h/.m  # 暗色流动背景与减弱动态效果
 │   ├── RMBiometricAuthenticator.h/.m # LocalAuthentication 封装
@@ -208,14 +233,17 @@ rabbit-mask/
 │   ├── RMInputTrap.h/.m
 │   ├── RMKeepAwake.h/.m
 │   ├── RMPinStore.h/.m
-│   └── RMSetupWindowController.h/.m
+│   ├── RMSetupWindowController.h/.m
+│   ├── RMUpdateManifest.h/.m   # 版本化清单解析和严格字段校验
+│   ├── RMUpdateVerifier.h/.m   # 当前 fixed requirement、候选签名和 SHA-256
+│   ├── RMUpdateInstaller.h/.m  # 同卷 RENAME_SWAP 原子交换
+│   └── RMUpdateController.h/.m # 本地更新源、安全闸门、交接、健康确认和回退
 ├── Tests/
 │   ├── PinStoreTest.m
 │   ├── BiometricCoordinatorTest.m
-│   └── CoverSmokeTest.m
-└── dist/
-    ├── 兔子遮罩-0.1.1.zip      # 回滚备份
-    └── 兔子遮罩-0.2.2.zip      # 当前版本备份
+│   ├── CoverSmokeTest.m
+│   └── UpdateTest.m
+└── dist/                      # 本地构建和发布压缩包，不进入 Git
 ```
 
 ## 安全边界
@@ -225,4 +253,6 @@ rabbit-mask/
 - 普通待命遮挡时遮罩保持最高层，不会自动发起任何 Touch ID 请求。只有在你按空格/回车主动开始指纹验证、系统确认窗显示期间，遮罩才降到系统认证窗下方（层级 999）；它仍然不透明并盖住普通应用、桌面、Dock 和菜单栏，同时只额外放行左键以操作“取消 / 使用 PIN”按钮，键盘、右键、滚轮等限制不变。验证完成、取消或系统窗口结束后立刻恢复最高层。这是为了让系统能识别指纹而做的有意让步；极少数主动把窗口放在超高层的程序不在指纹验证期间的遮挡范围内，它不是原生锁屏。应用不再自动取消长时间未操作的验证窗口，因此请在按空格开始验证后完成操作，或按 Esc/取消退出验证。
 - 4 位数字 PIN 最多只有 10,000 种组合；哈希和冷却只能避免明文保存和随手连试，不能把弱 PIN 变成强密码。Touch ID 不会删除或弱化 PIN 的回退与冷却逻辑。
 - 配置路径：`~/Library/Application Support/RabbitMask/config.json`（目录 0700、文件 0600）；应用不联网、无遥测。偏好开关在 `~/Library/Preferences/local.rabbitmask.plist` 的 `RMTouchIDUnlockEnabled` 中。
+- 更新源是本机 `~/Library/Application Support/RabbitMask/Updates/`（目录 0700）。清单不是信任来源：候选应用必须通过当前运行应用自身指定要求的完整签名验证，Bundle ID、版本、最低系统版本、文件名、大小和 SHA-256 任一不符都拒绝。正式更新只从 `/Applications/兔子遮罩.app` 安装，开发路径和 ad-hoc 副本不会自动更新。更新失败时旧进程继续运行，原子回切失败或更新确认后才出现的运行期错误仍需人工恢复。
+- 签名私钥只存在本机登录钥匙串，只授权 `codesign` 使用；仓库只跟踪公开证书和 requirement。能使用该钥匙串或能替换 `/Applications` 安装副本的本机用户仍属于信任边界内，这个功能不是抗恶意本机程序的加固。自签名也不是 Apple Developer ID、公证或对其他 Mac 的分发方案。
 - 不注册全局快捷键，也不提供隐藏的调试解锁入口。
