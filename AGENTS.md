@@ -34,6 +34,15 @@
 - 发布和恢复：`rabbit-mask/scripts/release.sh`、`install_release.sh`、`restore_previous.sh`、`swap_apps.py`。
 - 自动测试：`rabbit-mask/Tests/UpdateTest.m`，以及原有 PIN、指纹、遮罩测试。
 - 更新目录：`~/Library/Application Support/RabbitMask/Updates`，正式安装路径固定为 `/Applications/兔子遮罩.app`。
+- 官网：`docs/`，静态单页，GitHub Pages 从 `main` 的 `/docs` 发布。
+- AI 安装入口：GitHub 的 `ai-install` 分支（不在 `main` 中）。它只包含说明、安装脚本和隔离测试；应用源码从明确的发布标签获取。
+
+## 官网与 AI 安装分支
+
+- 官网的安装主路径仍是让用户在自己的 Mac 上从源码构建；页面分首屏、功能、AI 安装、使用边界四段。文案必须继续区分“源码本机安装”和 macOS 原生锁屏，不要承诺系统级安全。保持静态，不引入外部字体、统计、Cookie 或第三方脚本。
+- 外部用户没有本机 `RabbitMask Local Signing` 私钥，不能复用固定签名更新链。`ai-install` 是独立的源码安装通道：每台 Mac 使用 `build.sh --adhoc` 在自己的临时目录构建，只安装到本机 `/Applications`；不上传它的构建产物，不写更新清单，不把它冒充正式签名发行包，也不修改正式更新流程。
+- `ai-install/install.sh` 固定 `SOURCE_TAG` 与 `SOURCE_COMMIT`，已存在或正在运行的应用绝不覆盖，不运行 `sudo`、`tccutil reset`，不安装证书，不自动打开应用。绝不向该分支提交 `.app`、zip、私钥、证书或日志。
+- 每次 `release.sh` 发布新版本后，再更新 `ai-install` 分支：把 `SOURCE_TAG` 和 `SOURCE_COMMIT` 改为新标签及其提交，运行该分支的 `tests/install_test.sh`，推送分支。官网提示词只指向分支，不需要随版本改动。不要自动跟随 `main`。
 
 ## 签名身份安全
 
