@@ -1,8 +1,8 @@
-# 兔子遮罩 — 0.3.2
+# 兔子遮罩 — 0.3.3
 
 这是一个原生 macOS 小工具：不占用全局快捷键，不需要账号，不联网，所有数据保存在本机。
 
-本机已经固定签名并安装到 `/Applications/兔子遮罩.app`（版本 0.3.2，签名身份 `RabbitMask Local Signing`）。源码在 `Sources/`，公开仓库在 [xfLhm/rabbit-mask](https://github.com/xfLhm/rabbit-mask)。0.2.2 及更早的 ad-hoc 签名只使用各次构建的 CDHash；0.3.0 起改用固定证书，权限 identity 不再随构建变化。
+本机已经固定签名并安装到 `/Applications/兔子遮罩.app`（版本 0.3.3，签名身份 `RabbitMask Local Signing`）。源码在 `Sources/`，公开仓库在 [xfLhm/rabbit-mask](https://github.com/xfLhm/rabbit-mask)。0.2.2 及更早的 ad-hoc 签名只使用各次构建的 CDHash；0.3.0 起改用固定证书，权限 identity 不再随构建变化。
 
 > 当前机器是 Apple M3 Pro / macOS 26.4.1（MacBook Pro，带 Touch ID）。本版用 Objective-C + clang 实现，没有安装 Xcode 或新的大型依赖。
 
@@ -12,6 +12,7 @@
 
 - **固定签名身份**：`scripts/setup_signing.sh` 在本机登录钥匙串创建仅用于代码签名的 `RabbitMask Local Signing`。私钥不离开钥匙串；仓库只保存公开证书 `signing/rabbitmask-local-signing.cer` 和预期 requirement `signing/expected-requirement.txt`。`build.sh` 默认使用该身份，并校验签名完整性及 requirement；缺失或不匹配时拒绝发布构建，不会偷偷退回 ad-hoc。
 - **0.3.2 启动修复**：0.3.0/0.3.1 的更新控制器初始化误把更新目录字符串当成 URL，启动时会抛异常而没有任何可用窗口。0.3.2 修正为真正的目录 URL，并加入初始化与交接令牌的回归检查。0.3.0/0.3.1 发布标签保留作历史，不再作为更新源。
+- **0.3.3 实机验收**：固定签名的 0.3.2 在完成一次授权后，通过本机更新源自动切换到 0.3.3；旧进程退出、上一版保留、新版本仍显示“辅助功能权限：已授权”，并再次实际遮挡和解锁成功。详细记录见下方验证情况。
 - **一次性权限迁移**：从 ad-hoc 的 0.2.2 升级到固定签名的 0.3.0 时，系统会把它视为新身份，这是唯一一次需要重新授权的迁移。迁移后日常更新不调用 `tccutil`，不清除辅助功能或输入监控授权，不重建证书。
 - **本机自动更新**：应用只读本机更新源，不联网。`release.sh` 先测试、固定签名构建、提交并推送源码和标签，原子写入 `RabbitMask-X.Y.Z-N.zip`，最后原子写 `manifest.json`。应用发现更高的 build 后，验证清单、Bundle ID、版本、SHA-256，并在私有暂存目录解压；候选包必须按当前运行应用自己的 designated requirement 通过完整签名验证。ad-hoc、其他证书、损坏或版本不符的包都会被拒绝。
 - **不会在遮挡中切换**：只有未遮挡、没有 Touch ID 验证流程、设置窗口和模态窗口都关闭且短暂空闲时才安装。正在遮挡时状态栏菜单只显示“更新已就绪，解除遮挡后自动安装”。切换期间到达的遮挡请求会排队，由切换成功后的新实例处理。
@@ -175,6 +176,17 @@ python3 scripts/generate_icons.py
 1. 如果正在遮挡：在终端执行 `pkill -x RabbitMask`（或在“活动监视器”里结束“兔子遮罩”）。遮罩和任务会中断。
 2. 删除配置文件：`~/Library/Application Support/RabbitMask/config.json`（需要同时重置冷却状态时，可以删除整个 `RabbitMask` 目录）。
 3. 重新打开“兔子遮罩”，设置新 PIN。Touch ID 设置开关在 `NSUserDefaults` 中，不受删除配置文件影响。
+
+## 验证情况（2026-12-31，0.3.x）
+
+已完成：
+
+- **固定签名构建**：`./build.sh` 使用 `RabbitMask Local Signing`，`codesign --verify --deep --strict` 和固定 requirement 校验通过。0.3.3 已安装到 `/Applications/兔子遮罩.app`，`Info.plist` 版本 0.3.3（build 9），designated requirement 为 `identifier "local.rabbitmask" and certificate root = H"1532dd5b92b64f8e237bc982af1f567262d03f53"`。
+- **自动测试**：`./test.sh` 全部通过（PIN 存储/校验/冷却、指纹协调器、更新清单、SHA-256、候选包签名正向与反向验证、原子交换，以及更新控制器初始化和交接令牌回归）。原有检查和新增检查的 `failures` 均为 0。真实签名夹具测试覆盖了正确固定签名通过、资源篡改拒绝、ad-hoc 重签拒绝。
+- **一次性权限迁移**：退出 ad-hoc 0.2.2 后仅清理过旧的 `Accessibility` 和 `ListenEvent` 记录并装入固定签名版本。0.3.0/0.3.1 的启动初始化缺陷由真实启动发现；修复版 0.3.2 装入后没有再次清理 TCC，也没有更换证书。
+- **真实自动更新**：在固定签名的 0.3.2 运行期间发布 0.3.3。你完成授权并解锁一次后，旧进程 PID 73273 自动把安装目录交给新进程 PID 73881（新进程启动于 11:13:42，旧进程在 11:13:43 终止）。安装版本从 0.3.2（build 8）变为 0.3.3（build 9），requirement 未变；`Previous/` 中保留 0.3.2，更新目录没有遗留交接文件或半成品。
+- **权限保持和遮挡复验**：自动切换后，打开 0.3.3 设置页显示“辅助功能权限：已授权”；随后实际执行了一次完整遮挡并用 Touch ID/PIN 解锁成功。更新前后没有再次执行 `tccutil reset`。这验证了固定签名让系统授权跨版本保留，也验证了更新后的键盘鼠标拦截仍可用。
+- **发布与公开仓库**：`https://github.com/xfLhm/rabbit-mask` 为公开仓库；`main`、基线标签 `v0.2.2` 及发布标签 `v0.3.2`、`v0.3.3` 已推送。0.3.0/0.3.1 的启动缺陷及修复均保留在提交历史中。
 
 ## 验证情况（2026-12-30，0.2.2 历史记录）
 
