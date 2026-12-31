@@ -1,4 +1,5 @@
 #import "RMBiometricUnlockCoordinator.h"
+#import "RMDiagnosticLog.h"
 
 NSString * const RMBiometricUnlockEnabledDefaultsKey = @"RMTouchIDUnlockEnabled";
 
@@ -74,19 +75,27 @@ NSString * const RMBiometricUnlockEnabledDefaultsKey = @"RMTouchIDUnlockEnabled"
 
     self.sessionActive = YES;
     NSUInteger generation = self.sessionGeneration;
+    RMDiagnosticLogEvent(@"biometric session started generation=%lu",
+                         (unsigned long)generation);
     __weak typeof(self) weakSelf = self;
     [self.authenticator authenticateWithCompletion:^(RMBiometricAuthOutcome outcome) {
         dispatch_async(dispatch_get_main_queue(), ^{
             RMBiometricUnlockCoordinator *strongSelf = weakSelf;
             if (!strongSelf || !strongSelf.sessionActive ||
                 strongSelf.sessionGeneration != generation) {
+                RMDiagnosticLogEvent(@"ignored stale biometric callback outcome=%ld",
+                                     (long)outcome);
                 return;
             }
             strongSelf.sessionActive = NO;
-            if (outcome == RMBiometricAuthOutcomeApplicationCancel) {
-                return;
-            }
+            // The intentional cancel path increments the generation before
+            // invalidating its context, so its callback is already stale.
+            // A matching-generation application-cancel means macOS or the
+            // context ended this attempt unexpectedly and must still reset
+            // the cover instead of leaving it stuck in biometric mode.
             RMBiometricUnlockEvent event = [strongSelf eventForOutcome:outcome];
+            RMDiagnosticLogEvent(@"biometric session ended generation=%lu outcome=%ld event=%ld",
+                                 (unsigned long)generation, (long)outcome, (long)event);
             if (strongSelf.eventHandler) {
                 strongSelf.eventHandler(event);
             }
@@ -98,6 +107,8 @@ NSString * const RMBiometricUnlockEnabledDefaultsKey = @"RMTouchIDUnlockEnabled"
 - (void)endSession {
     self.sessionGeneration += 1;
     self.sessionActive = NO;
+    RMDiagnosticLogEvent(@"biometric session invalidated generation=%lu",
+                         (unsigned long)self.sessionGeneration);
     [self.authenticator cancelAuthentication];
 }
 

@@ -6,6 +6,7 @@
 #import "RMPinStore.h"
 #import "RMSetupWindowController.h"
 #import "RMUpdateController.h"
+#import "RMDiagnosticLog.h"
 #import <ApplicationServices/ApplicationServices.h>
 #import <unistd.h>
 
@@ -28,6 +29,7 @@ static NSString * const RMCoverRequestNotification = @"local.rabbitmask.coverReq
 @property (nonatomic, assign) BOOL shouldExitForSingleInstance;
 @property (nonatomic, assign) BOOL handoffLaunch;
 @property (nonatomic, copy) NSString *pendingHandoffToken;
+@property (nonatomic, strong, nullable) NSMutableArray<id> *systemTransitionObservers;
 @end
 
 @implementation RMAppDelegate
@@ -79,18 +81,30 @@ static NSString * const RMCoverRequestNotification = @"local.rabbitmask.coverReq
     self.pinStore = [[RMPinStore alloc] init];
     self.coverController = [[RMCoverController alloc] init];
     self.coverController.delegate = self;
-    self.biometricCoordinator = [[RMBiometricUnlockCoordinator alloc] init];
     __weak typeof(self) weakSelf = self;
+    self.coverController.inputModeDidChangeHandler = ^(RMCoverInputMode mode) {
+        weakSelf.inputTrap.inputMode = mode;
+    };
+    self.biometricCoordinator = [[RMBiometricUnlockCoordinator alloc] init];
     self.biometricCoordinator.eventHandler = ^(RMBiometricUnlockEvent event) {
         [weakSelf handleBiometricUnlockEvent:event];
     };
     self.inputTrap = [[RMInputTrap alloc] init];
+    self.inputTrap.keyEventHandler = ^(NSEvent *event) {
+        [weakSelf.coverController handleInputEvent:event];
+    };
     self.keepAwake = [[RMKeepAwake alloc] init];
     self.updateController = [[RMUpdateController alloc] init];
     self.updateController.delegate = self;
     [self setupMainMenu];
     [self setupStatusItem];
     self.launched = YES;
+    RMDiagnosticLogStartWatchdog();
+    RMDiagnosticLogEvent(@"RabbitMask launched version=%@ build=%ld pid=%d",
+                         self.updateController.currentVersion,
+                         (long)self.updateController.currentBuild,
+                         getpid());
+    [self installSystemTransitionObservers];
 
     if (self.handoffLaunch) {
         NSString *token = self.pendingHandoffToken;
@@ -103,6 +117,126 @@ static NSString * const RMCoverRequestNotification = @"local.rabbitmask.coverReq
         self.pendingCoverRequest = NO;
     }
     [self handleOpenRequest];
+}
+
+- (void)installSystemTransitionObservers {
+    if (self.systemTransitionObservers) {
+        return;
+    }
+    NSMutableArray<id> *observers = [NSMutableArray array];
+    NSNotificationCenter *workspaceCenter = [NSWorkspace sharedWorkspace].notificationCenter;
+    NSNotificationCenter *applicationCenter = [NSNotificationCenter defaultCenter];
+    __weak typeof(self) weakSelf = self;
+    void (^willSleep)(NSNotification *) = ^(NSNotification *note) {
+        (void)note;
+        [weakSelf handleSystemWillSleep];
+    };
+    void (^screensWillSleep)(NSNotification *) = ^(NSNotification *note) {
+        (void)note;
+        [weakSelf interruptBiometricAttemptForSystemChangeWithReason:@"display-sleep"
+                                                              message:@"验证已中断，请重新点击或按空格使用 Touch ID"];
+    };
+    void (^didWake)(NSNotification *) = ^(NSNotification *note) {
+        (void)note;
+        [weakSelf handleSystemDidWake];
+    };
+    void (^sessionResigned)(NSNotification *) = ^(NSNotification *note) {
+        (void)note;
+        [weakSelf interruptBiometricAttemptForSystemChangeWithReason:@"session-inactive"
+                                                              message:@"验证已中断，请重新点击或按空格使用 Touch ID"];
+    };
+    [observers addObject:[workspaceCenter
+        addObserverForName:NSWorkspaceWillSleepNotification
+                    object:nil
+                     queue:[NSOperationQueue mainQueue]
+                usingBlock:willSleep]];
+    [observers addObject:[workspaceCenter
+        addObserverForName:NSWorkspaceScreensDidSleepNotification
+                    object:nil
+                     queue:[NSOperationQueue mainQueue]
+                usingBlock:screensWillSleep]];
+    [observers addObject:[workspaceCenter
+        addObserverForName:NSWorkspaceSessionDidResignActiveNotification
+                    object:nil
+                     queue:[NSOperationQueue mainQueue]
+                usingBlock:sessionResigned]];
+    [observers addObject:[workspaceCenter
+        addObserverForName:NSWorkspaceDidWakeNotification
+                    object:nil
+                     queue:[NSOperationQueue mainQueue]
+                usingBlock:didWake]];
+    [observers addObject:[workspaceCenter
+        addObserverForName:NSWorkspaceScreensDidWakeNotification
+                    object:nil
+                     queue:[NSOperationQueue mainQueue]
+                usingBlock:didWake]];
+    [observers addObject:[workspaceCenter
+        addObserverForName:NSWorkspaceSessionDidBecomeActiveNotification
+                    object:nil
+                     queue:[NSOperationQueue mainQueue]
+                usingBlock:didWake]];
+    [observers addObject:[applicationCenter
+        addObserverForName:NSApplicationDidBecomeActiveNotification
+                    object:nil
+                     queue:[NSOperationQueue mainQueue]
+                usingBlock:^(NSNotification *note) {
+        (void)note;
+        [weakSelf.coverController recoverFocusAfterSystemTransition];
+    }]];
+    self.systemTransitionObservers = observers;
+}
+
+- (void)handleSystemWillSleep {
+    if (!self.launched) {
+        return;
+    }
+    RMDiagnosticLogSetSystemSleeping(YES);
+    RMDiagnosticLogEvent(@"system/display will sleep covering=%d biometric=%d",
+                         self.covering ? 1 : 0,
+                         self.biometricPromptActive ? 1 : 0);
+    [self interruptBiometricAttemptForSystemChangeWithReason:@"sleep"
+                                                      message:@"验证已中断，请重新点击或按空格使用 Touch ID"];
+}
+
+- (void)handleSystemDidWake {
+    RMDiagnosticLogSetSystemSleeping(NO);
+    if (!self.launched) {
+        return;
+    }
+    RMDiagnosticLogEvent(@"system/display did wake covering=%d biometric=%d",
+                         self.covering ? 1 : 0,
+                         self.biometricPromptActive ? 1 : 0);
+    [self interruptBiometricAttemptForSystemChangeWithReason:@"wake"
+                                                      message:@"验证已中断，请重新点击或按空格使用 Touch ID"];
+    [self.coverController recoverFocusAfterSystemTransition];
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        [weakSelf.coverController recoverFocusAfterSystemTransition];
+    });
+}
+
+- (void)interruptBiometricAttemptForSystemChangeWithReason:(NSString *)reason
+                                                    message:(NSString *)message {
+    if (!self.covering) {
+        return;
+    }
+    BOOL hadAttempt = self.biometricPromptActive ||
+        self.biometricCoordinator.isSessionActive ||
+        self.coverController.inputMode == RMCoverInputModeBiometricActive;
+    if (!hadAttempt) {
+        return;
+    }
+    RMDiagnosticLogEvent(@"interrupting biometric attempt reason=%@", reason);
+    [self.biometricCoordinator endSession];
+    [self endBiometricUnlockPresentation];
+    self.biometricCoordinator.enabled =
+        [[NSUserDefaults standardUserDefaults] boolForKey:RMBiometricUnlockEnabledDefaultsKey];
+    if (self.biometricCoordinator.enabled) {
+        [self.coverController showBiometricReadyWithMessage:message];
+    } else {
+        [self showPINFallbackWithMessage:@"Touch ID 已关闭，请输入 4 位 PIN"];
+    }
 }
 
 - (void)setupStatusItem {
@@ -271,6 +405,7 @@ static NSString * const RMCoverRequestNotification = @"local.rabbitmask.coverReq
         return NO;
     }
     self.covering = YES;
+    RMDiagnosticLogEvent(@"covering started");
     [self prepareBiometricUnlock];
     return YES;
 }
@@ -280,9 +415,9 @@ static NSString * const RMCoverRequestNotification = @"local.rabbitmask.coverReq
         return;
     }
     self.covering = NO;
+    RMDiagnosticLogEvent(@"covering ended");
     [self.biometricCoordinator endSession];
     self.biometricPromptActive = NO;
-    self.inputTrap.mouseEventsAllowed = NO;
     [self.inputTrap stop];
     [self.coverController endCovering];
     [self.keepAwake stop];
@@ -370,11 +505,9 @@ static NSString * const RMCoverRequestNotification = @"local.rabbitmask.coverReq
     }
     self.biometricPromptActive = YES;
     [self.coverController setBiometricPromptActive:YES];
-    self.inputTrap.mouseEventsAllowed = YES;
 }
 
 - (void)endBiometricUnlockPresentation {
-    self.inputTrap.mouseEventsAllowed = NO;
     if (!self.biometricPromptActive) {
         return;
     }
@@ -437,8 +570,10 @@ static NSString * const RMCoverRequestNotification = @"local.rabbitmask.coverReq
     if (!self.covering) {
         return;
     }
-    [self finishBiometricAttemptWithRetryMessage:@"已取消 Touch ID，可直接输入 PIN 或按空格重试"
-                                  fallbackMessage:@"已取消 Touch ID，请输入 PIN"];
+    [self.biometricCoordinator endSession];
+    [self endBiometricUnlockPresentation];
+    [self.coverController showPINFallbackWithMessage:@"已取消 Touch ID，请输入 4 位 PIN"];
+    [self.coverController reassertCover];
 }
 
 - (void)coverController:(RMCoverController *)controller didSubmitPIN:(NSString *)pin {
@@ -451,6 +586,8 @@ static NSString * const RMCoverRequestNotification = @"local.rabbitmask.coverReq
     [self endBiometricUnlockPresentation];
     NSTimeInterval remaining = 0;
     RMVerifyResult result = [self.pinStore verifyPIN:pin remainingSeconds:&remaining];
+    RMDiagnosticLogEvent(@"PIN verification result=%ld",
+                         (long)result);
     if (result == RMVerifyResultOK) {
         [self stopCovering];
         return;
@@ -601,7 +738,15 @@ static NSString * const RMCoverRequestNotification = @"local.rabbitmask.coverReq
     if (self.covering) {
         [self stopCovering];
     }
+    for (id observer in self.systemTransitionObservers) {
+        [[NSNotificationCenter defaultCenter] removeObserver:observer];
+        [[NSWorkspace sharedWorkspace].notificationCenter removeObserver:observer];
+    }
+    [self.systemTransitionObservers removeAllObjects];
+    self.systemTransitionObservers = nil;
     [[NSDistributedNotificationCenter defaultCenter] removeObserver:self];
+    RMDiagnosticLogEvent(@"application terminating");
+    RMDiagnosticLogStopWatchdog();
 }
 
 - (void)dealloc {

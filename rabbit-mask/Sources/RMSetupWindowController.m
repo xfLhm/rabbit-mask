@@ -97,7 +97,7 @@
     permissionHint.textColor = NSColor.secondaryLabelColor;
     permissionHint.alignment = NSTextAlignmentCenter;
 
-    self.touchIDCheckbox = [NSButton checkboxWithTitle:@"允许用 Touch ID 解锁（按空格键开始）"
+    self.touchIDCheckbox = [NSButton checkboxWithTitle:@"允许用 Touch ID 解锁（点击或按空格开始）"
                                                target:self
                                                action:@selector(touchIDPreferenceChanged:)];
     self.touchIDCheckbox.font = [NSFont systemFontOfSize:13.0 weight:NSFontWeightMedium];
@@ -191,7 +191,7 @@
 
     switch ([self.biometricAuthenticator availability]) {
         case RMBiometricAvailabilityAvailable:
-            self.touchIDStatusLabel.stringValue = @"Touch ID：可用，遮挡后按空格键再轻触指纹";
+            self.touchIDStatusLabel.stringValue = @"Touch ID：可用，遮挡后点击指纹区域或按空格，再轻触指纹";
             self.touchIDStatusLabel.textColor = NSColor.systemGreenColor;
             break;
         case RMBiometricAvailabilityNotEnrolled:

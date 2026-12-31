@@ -9,6 +9,7 @@
 @property (nonatomic, assign) BOOL unlocked;
 @property (nonatomic, assign) NSInteger submissions;
 @property (nonatomic, assign) NSInteger biometricRequests;
+@property (nonatomic, assign) NSInteger pinFallbackRequests;
 @end
 
 @implementation SmokeDelegate
@@ -30,6 +31,11 @@
 - (void)coverControllerDidRequestBiometricUnlock:(RMCoverController *)controller {
     (void)controller;
     self.biometricRequests += 1;
+}
+
+- (void)coverControllerDidRequestPINEntry:(RMCoverController *)controller {
+    (void)controller;
+    self.pinFallbackRequests += 1;
 }
 
 @end
@@ -61,17 +67,25 @@ static NSEvent *MakeKeyEvent(NSEventType type, unsigned short keyCode, NSString 
                               keyCode:keyCode];
 }
 
-static void SendPIN(NSString *pin) {
-    NSWindow *keyWindow = NSApp.keyWindow;
-    if (!keyWindow) {
-        fprintf(stderr, "没有 key window\n");
-        return;
-    }
-    NSView *view = keyWindow.contentView;
+static void SendPINThroughCover(RMCoverController *cover, NSString *pin) {
     for (NSUInteger i = 0; i < pin.length; i++) {
         NSEvent *event = MakeDigitEvent([pin characterAtIndex:i]);
-        [view keyDown:event];
+        [cover handleInputEvent:event];
     }
+}
+
+static NSButton *FindButtonByAccessibilityLabel(NSView *view, NSString *label) {
+    if ([view isKindOfClass:[NSButton class]] &&
+        [view.accessibilityLabel isEqualToString:label]) {
+        return (NSButton *)view;
+    }
+    for (NSView *subview in view.subviews) {
+        NSButton *button = FindButtonByAccessibilityLabel(subview, label);
+        if (button) {
+            return button;
+        }
+    }
+    return nil;
 }
 
 int main(void) {
@@ -79,6 +93,17 @@ int main(void) {
     __block BOOL started = NO;
     __block BOOL windowLevelCycleOK = NO;
     __block BOOL keyTriggerOK = NO;
+    __block BOOL clickBiometricOK = NO;
+    __block BOOL clickPINOK = NO;
+    __block BOOL firstMouseOK = NO;
+    __block BOOL focusStolen = NO;
+    __block BOOL pinEnteredWithoutFocus = NO;
+    __block BOOL focusRecovered = NO;
+    __block BOOL initialPINModeOK = NO;
+    __block BOOL readyModeOK = NO;
+    __block BOOL activeModeOK = NO;
+    __block BOOL readyModeRestoredOK = NO;
+    __block RMCoverInputMode lastInputMode = RMCoverInputModeBlocked;
     @autoreleasepool {
         NSApplication *app = [NSApplication sharedApplication];
         [app setActivationPolicy:NSApplicationActivationPolicyAccessory];
@@ -98,11 +123,15 @@ int main(void) {
         SmokeDelegate *delegate = [[SmokeDelegate alloc] init];
         delegate.pinStore = store;
         cover.delegate = delegate;
+        cover.inputModeDidChangeHandler = ^(RMCoverInputMode mode) {
+            lastInputMode = mode;
+        };
 
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{
             NSArray<NSScreen *> *screens = [NSScreen screens];
             started = [cover beginCovering];
+            initialPINModeOK = lastInputMode == RMCoverInputModePINOnly;
             NSWindow *keyWindow = NSApp.keyWindow;
             printf("started=%d covering=%d screens=%lu windows=%lu keyLevel=%ld\n",
                    started,
@@ -138,24 +167,60 @@ int main(void) {
             [view keyUp:spaceUp];
             BOOL pinOnlyIgnoredKey = delegate.biometricRequests == 0;
             [cover showBiometricReadyWithMessage:@""];
+            readyModeOK = lastInputMode == RMCoverInputModeBiometricReady;
             [view keyDown:spaceDown];
             BOOL downDidNotTrigger = delegate.biometricRequests == 0;
             [view keyUp:spaceUp];
             BOOL keyUpTriggeredOnce = delegate.biometricRequests == 1;
             [cover showBiometricPrompt];
+            activeModeOK = lastInputMode == RMCoverInputModeBiometricActive;
             [view keyUp:spaceUp];
             BOOL activeIgnoredKey = delegate.biometricRequests == 1;
             [cover showBiometricReadyWithMessage:@""];
+            readyModeRestoredOK = lastInputMode == RMCoverInputModeBiometricReady;
             keyTriggerOK = pinOnlyIgnoredKey && downDidNotTrigger &&
                            keyUpTriggeredOnce && activeIgnoredKey;
             printf("keyTrigger=%d pinOnlyIgnored=%d downIgnored=%d keyUpCount=%ld activeIgnored=%d\n",
                    keyTriggerOK, pinOnlyIgnoredKey, downDidNotTrigger,
                    (long)delegate.biometricRequests, activeIgnoredKey);
+
+            NSButton *biometricButton = FindButtonByAccessibilityLabel(view, @"使用 Touch ID 解锁");
+            NSButton *pinButton = FindButtonByAccessibilityLabel(view, @"改用 4 位 PIN 解锁");
+            firstMouseOK = biometricButton != nil &&
+                           [biometricButton acceptsFirstMouse:nil];
+            [pinButton performClick:nil];
+            clickPINOK = pinButton != nil && delegate.pinFallbackRequests == 1;
+            [view.window makeFirstResponder:view];
+            [cover showBiometricReadyWithMessage:@""];
+            [biometricButton performClick:nil];
+            clickBiometricOK = biometricButton != nil && delegate.biometricRequests == 2;
+            printf("clickBiometric=%d clickPIN=%d firstMouse=%d pinFallbackCount=%ld\n",
+                   clickBiometricOK, clickPINOK, firstMouseOK,
+                   (long)delegate.pinFallbackRequests);
+            printf("inputModes initialPIN=%d ready=%d active=%d restored=%d\n",
+                   initialPINModeOK, readyModeOK, activeModeOK, readyModeRestoredOK);
         });
 
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.1 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{
-            SendPIN(@"0000");
+            NSWindow *dummyWindow = [[NSWindow alloc]
+                initWithContentRect:NSMakeRect(0.0, 0.0, 120.0, 80.0)
+                          styleMask:NSWindowStyleMaskTitled
+                            backing:NSBackingStoreBuffered
+                              defer:NO];
+            dummyWindow.title = @"焦点丢失测试";
+            dummyWindow.releasedWhenClosed = NO;
+            [dummyWindow makeKeyAndOrderFront:nil];
+            focusStolen = NSApp.keyWindow == dummyWindow;
+            SendPINThroughCover(cover, @"0000");
+            pinEnteredWithoutFocus = delegate.submissions == 1 &&
+                                     store.failedAttempts == 1;
+            [dummyWindow orderOut:nil];
+            [cover recoverFocusAfterSystemTransition];
+            focusRecovered = NSApp.keyWindow != nil &&
+                             NSApp.keyWindow.level == CGShieldingWindowLevel();
+            printf("focusStolen=%d pinWithoutFocus=%d focusRecovered=%d\n",
+                   focusStolen, pinEnteredWithoutFocus, focusRecovered);
         });
 
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.4 * NSEC_PER_SEC)),
@@ -165,14 +230,18 @@ int main(void) {
                    delegate.unlocked,
                    (long)store.failedAttempts,
                    (long)delegate.submissions);
-            SendPIN(@"1234");
+            SendPINThroughCover(cover, @"1234");
         });
 
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{
             BOOL pass = started && !cover.isCovering && delegate.unlocked &&
                         store.failedAttempts == 0 && delegate.submissions == 2 &&
-                        windowLevelCycleOK && keyTriggerOK;
+                        windowLevelCycleOK && keyTriggerOK &&
+                        clickBiometricOK && clickPINOK && firstMouseOK &&
+                        focusStolen && pinEnteredWithoutFocus && focusRecovered &&
+                        initialPINModeOK && readyModeOK && activeModeOK &&
+                        readyModeRestoredOK;
             printf("after correct: covering=%d unlocked=%d failedAttempts=%ld submissions=%ld\n",
                    cover.isCovering,
                    delegate.unlocked,

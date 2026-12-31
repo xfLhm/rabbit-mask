@@ -5,6 +5,9 @@ ROOT="$(cd "$(dirname "$0")" && pwd)"
 SDK="$(xcrun --show-sdk-path)"
 CLANG="$(xcrun --find clang)"
 mkdir -p "$ROOT/.build"
+TEST_DIAGNOSTICS="$ROOT/.build/test-diagnostics"
+mkdir -p "$TEST_DIAGNOSTICS"
+export RABBITMASK_DIAGNOSTIC_DIRECTORY="$TEST_DIAGNOSTICS"
 
 COMMON=(
   -fobjc-arc
@@ -25,9 +28,19 @@ COMMON=(
 "$ROOT/.build/pin_test"
 
 "$CLANG" "${COMMON[@]}" \
+  "$ROOT/Tests/InputPolicyTest.m" \
+  "$ROOT/Sources/RMInputPolicy.m" \
+  -framework Foundation \
+  -framework ApplicationServices \
+  -o "$ROOT/.build/input_policy_test"
+
+"$ROOT/.build/input_policy_test"
+
+"$CLANG" "${COMMON[@]}" \
   "$ROOT/Tests/BiometricCoordinatorTest.m" \
   "$ROOT/Sources/RMBiometricAuthenticator.m" \
   "$ROOT/Sources/RMBiometricUnlockCoordinator.m" \
+  "$ROOT/Sources/RMDiagnosticLog.m" \
   -framework Foundation \
   -framework LocalAuthentication \
   -o "$ROOT/.build/biometric_test"
@@ -60,8 +73,10 @@ if [ "${1:-}" = "--cover" ]; then
     "$ROOT/Sources/RMAmbientBackgroundView.m" \
     "$ROOT/Sources/RMCoverController.m" \
     "$ROOT/Sources/RMPinStore.m" \
+    "$ROOT/Sources/RMDiagnosticLog.m" \
     -framework Cocoa \
     -framework QuartzCore \
+    -framework ApplicationServices \
     -framework Security \
     -o "$ROOT/.build/cover_smoke_test"
   "$ROOT/.build/cover_smoke_test"

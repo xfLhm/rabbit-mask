@@ -28,6 +28,7 @@ typedef NS_ENUM(NSInteger, RMBiometricUnlockEvent) {
 @property (nonatomic, assign, getter=isEnabled) BOOL enabled;
 @property (nonatomic, copy, nullable) void (^eventHandler)(RMBiometricUnlockEvent event);
 @property (nonatomic, readonly) RMBiometricAvailability availability;
+@property (nonatomic, readonly, getter=isSessionActive) BOOL sessionActive;
 
 - (instancetype)init;
 - (instancetype)initWithAuthenticator:(id<RMBiometricAuthenticating>)authenticator NS_DESIGNATED_INITIALIZER;

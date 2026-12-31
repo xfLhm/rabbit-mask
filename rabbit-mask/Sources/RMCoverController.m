@@ -1,6 +1,8 @@
 #import "RMCoverController.h"
 #import "RMAmbientBackgroundView.h"
+#import "RMDiagnosticLog.h"
 #import <QuartzCore/QuartzCore.h>
+#import <ApplicationServices/ApplicationServices.h>
 #import <math.h>
 
 static NSColor *RMCoverIvory(CGFloat alpha) {
@@ -9,6 +11,16 @@ static NSColor *RMCoverIvory(CGFloat alpha) {
 
 static NSColor *RMCoverAmber(CGFloat alpha) {
     return [NSColor colorWithSRGBRed:1.0 green:0.84 blue:0.67 alpha:alpha];
+}
+
+static NSAttributedString *RMCoverButtonTitle(NSString *title, CGFloat pointSize) {
+    NSMutableParagraphStyle *paragraph = [[NSMutableParagraphStyle alloc] init];
+    paragraph.alignment = NSTextAlignmentCenter;
+    return [[NSAttributedString alloc] initWithString:title attributes:@{
+        NSFontAttributeName: [NSFont systemFontOfSize:pointSize weight:NSFontWeightMedium],
+        NSForegroundColorAttributeName: RMCoverIvory(0.96),
+        NSParagraphStyleAttributeName: paragraph,
+    }];
 }
 
 @interface RMCoverWindow : NSWindow
@@ -20,6 +32,16 @@ static NSColor *RMCoverAmber(CGFloat alpha) {
 }
 
 - (BOOL)canBecomeMainWindow {
+    return YES;
+}
+@end
+
+@interface RMCoverActionButton : NSButton
+@end
+
+@implementation RMCoverActionButton
+- (BOOL)acceptsFirstMouse:(NSEvent *)event {
+    (void)event;
     return YES;
 }
 @end
@@ -73,12 +95,14 @@ static NSColor *RMCoverAmber(CGFloat alpha) {
 @interface RMCoverView : NSView
 @property (nonatomic, copy) void (^onKeyDown)(NSEvent *event);
 @property (nonatomic, copy) void (^onKeyUp)(NSEvent *event);
+@property (nonatomic, copy, nullable) void (^onBiometricClick)(void);
+@property (nonatomic, copy, nullable) void (^onPINFallbackClick)(void);
 @property (nonatomic, strong) RMAmbientBackgroundView *backgroundView;
 @property (nonatomic, strong) RMPinDotsView *dotsView;
 @property (nonatomic, strong) NSTextField *messageLabel;
 @property (nonatomic, strong) NSTextField *promptLabel;
-@property (nonatomic, strong) NSTextField *fallbackLabel;
-@property (nonatomic, strong) NSImageView *touchIDView;
+@property (nonatomic, strong) NSButton *biometricButton;
+@property (nonatomic, strong) NSButton *pinFallbackButton;
 - (void)setPINCount:(NSUInteger)count;
 - (void)setStatusMessage:(NSString *)message;
 - (void)showBiometricReady;
@@ -150,11 +174,23 @@ static NSColor *RMCoverAmber(CGFloat alpha) {
     NSImage *touchIDImage = [NSImage imageWithSystemSymbolName:@"touchid" accessibilityDescription:@"Touch ID"];
     touchIDImage = [touchIDImage imageWithSymbolConfiguration:
         [NSImageSymbolConfiguration configurationWithPointSize:44.0 weight:NSFontWeightRegular]];
-    self.touchIDView = [NSImageView imageViewWithImage:touchIDImage];
-    self.touchIDView.translatesAutoresizingMaskIntoConstraints = NO;
-    self.touchIDView.contentTintColor = RMCoverIvory(0.93);
-    self.touchIDView.imageScaling = NSImageScaleProportionallyUpOrDown;
-    self.touchIDView.hidden = YES;
+    RMCoverActionButton *biometricButton = [[RMCoverActionButton alloc] initWithFrame:NSZeroRect];
+    biometricButton.translatesAutoresizingMaskIntoConstraints = NO;
+    biometricButton.bordered = NO;
+    biometricButton.refusesFirstResponder = YES;
+    biometricButton.target = self;
+    biometricButton.action = @selector(biometricButtonClicked:);
+    biometricButton.image = touchIDImage;
+    biometricButton.imagePosition = NSImageAbove;
+    biometricButton.imageScaling = NSImageScaleProportionallyUpOrDown;
+    biometricButton.contentTintColor = RMCoverIvory(0.93);
+    biometricButton.attributedTitle = RMCoverButtonTitle(@"点这里，或按空格键使用 Touch ID", 16.0);
+    biometricButton.accessibilityLabel = @"使用 Touch ID 解锁";
+    biometricButton.wantsLayer = YES;
+    biometricButton.layer.cornerRadius = 16.0;
+    biometricButton.layer.backgroundColor = RMCoverIvory(0.10).CGColor;
+    biometricButton.hidden = YES;
+    self.biometricButton = biometricButton;
 
     self.promptLabel = [NSTextField labelWithString:@"输入 4 位 PIN 解锁"];
     self.promptLabel.font = [NSFont systemFontOfSize:16.0 weight:NSFontWeightMedium];
@@ -164,11 +200,20 @@ static NSColor *RMCoverAmber(CGFloat alpha) {
     self.dotsView = [[RMPinDotsView alloc] initWithFrame:NSZeroRect];
     self.dotsView.translatesAutoresizingMaskIntoConstraints = NO;
 
-    self.fallbackLabel = [NSTextField labelWithString:@"也可直接输入 4 位 PIN"];
-    self.fallbackLabel.font = [NSFont systemFontOfSize:13.0 weight:NSFontWeightRegular];
-    self.fallbackLabel.textColor = RMCoverIvory(0.60);
-    self.fallbackLabel.alignment = NSTextAlignmentCenter;
-    self.fallbackLabel.hidden = YES;
+    RMCoverActionButton *pinFallbackButton = [[RMCoverActionButton alloc] initWithFrame:NSZeroRect];
+    pinFallbackButton.translatesAutoresizingMaskIntoConstraints = NO;
+    pinFallbackButton.bordered = NO;
+    pinFallbackButton.refusesFirstResponder = YES;
+    pinFallbackButton.target = self;
+    pinFallbackButton.action = @selector(pinFallbackButtonClicked:);
+    pinFallbackButton.imagePosition = NSNoImage;
+    pinFallbackButton.attributedTitle = RMCoverButtonTitle(@"改用 4 位 PIN", 13.0);
+    pinFallbackButton.accessibilityLabel = @"改用 4 位 PIN 解锁";
+    pinFallbackButton.wantsLayer = YES;
+    pinFallbackButton.layer.cornerRadius = 8.0;
+    pinFallbackButton.layer.backgroundColor = RMCoverIvory(0.08).CGColor;
+    pinFallbackButton.hidden = YES;
+    self.pinFallbackButton = pinFallbackButton;
 
     self.messageLabel = [NSTextField labelWithString:@" "];
     self.messageLabel.font = [NSFont systemFontOfSize:14.0 weight:NSFontWeightMedium];
@@ -181,10 +226,10 @@ static NSColor *RMCoverAmber(CGFloat alpha) {
     [stack addArrangedSubview:nameLabel];
     [stack addArrangedSubview:headlineLabel];
     [stack addArrangedSubview:subLabel];
-    [stack addArrangedSubview:self.touchIDView];
+    [stack addArrangedSubview:self.biometricButton];
     [stack addArrangedSubview:self.promptLabel];
     [stack addArrangedSubview:self.dotsView];
-    [stack addArrangedSubview:self.fallbackLabel];
+    [stack addArrangedSubview:self.pinFallbackButton];
     [stack addArrangedSubview:self.messageLabel];
 
     [self addSubview:stack positioned:NSWindowAbove relativeTo:self.backgroundView];
@@ -195,8 +240,10 @@ static NSColor *RMCoverAmber(CGFloat alpha) {
         [stack.trailingAnchor constraintLessThanOrEqualToAnchor:self.trailingAnchor constant:-24.0],
         [self.dotsView.widthAnchor constraintEqualToConstant:118.0],
         [self.dotsView.heightAnchor constraintEqualToConstant:24.0],
-        [self.touchIDView.widthAnchor constraintEqualToConstant:54.0],
-        [self.touchIDView.heightAnchor constraintEqualToConstant:48.0],
+        [self.biometricButton.widthAnchor constraintGreaterThanOrEqualToConstant:360.0],
+        [self.biometricButton.heightAnchor constraintEqualToConstant:112.0],
+        [self.pinFallbackButton.widthAnchor constraintGreaterThanOrEqualToConstant:176.0],
+        [self.pinFallbackButton.heightAnchor constraintEqualToConstant:36.0],
     ]];
     if (rabbitView) {
         [NSLayoutConstraint activateConstraints:@[
@@ -215,23 +262,44 @@ static NSColor *RMCoverAmber(CGFloat alpha) {
 }
 
 - (void)showBiometricReady {
-    self.touchIDView.hidden = NO;
-    self.promptLabel.stringValue = @"按空格键使用 Touch ID";
-    self.fallbackLabel.stringValue = @"也可直接输入 4 位 PIN";
-    self.fallbackLabel.hidden = NO;
+    self.biometricButton.hidden = NO;
+    self.biometricButton.attributedTitle =
+        RMCoverButtonTitle(@"点这里，或按空格键使用 Touch ID", 16.0);
+    self.biometricButton.accessibilityLabel = @"使用 Touch ID 解锁";
+    self.promptLabel.hidden = YES;
+    self.pinFallbackButton.hidden = NO;
+    self.pinFallbackButton.attributedTitle = RMCoverButtonTitle(@"改用 4 位 PIN", 13.0);
 }
 
 - (void)showBiometricPrompt {
-    self.touchIDView.hidden = NO;
-    self.promptLabel.stringValue = @"请按系统提示验证指纹";
-    self.fallbackLabel.stringValue = @"按 Esc 改用 4 位 PIN";
-    self.fallbackLabel.hidden = NO;
+    self.biometricButton.hidden = NO;
+    self.biometricButton.attributedTitle =
+        RMCoverButtonTitle(@"请按系统提示验证指纹", 16.0);
+    self.biometricButton.accessibilityLabel = @"Touch ID 验证进行中";
+    self.promptLabel.hidden = YES;
+    self.pinFallbackButton.hidden = NO;
+    self.pinFallbackButton.attributedTitle = RMCoverButtonTitle(@"改用 4 位 PIN", 13.0);
 }
 
 - (void)showPINEntry {
-    self.touchIDView.hidden = YES;
+    self.biometricButton.hidden = YES;
     self.promptLabel.stringValue = @"输入 4 位 PIN 解锁";
-    self.fallbackLabel.hidden = YES;
+    self.promptLabel.hidden = NO;
+    self.pinFallbackButton.hidden = YES;
+}
+
+- (void)biometricButtonClicked:(id)sender {
+    (void)sender;
+    if (self.onBiometricClick) {
+        self.onBiometricClick();
+    }
+}
+
+- (void)pinFallbackButtonClicked:(id)sender {
+    (void)sender;
+    if (self.onPINFallbackClick) {
+        self.onPINFallbackClick();
+    }
 }
 
 - (void)keyDown:(NSEvent *)event {
@@ -260,25 +328,22 @@ static NSColor *RMCoverAmber(CGFloat alpha) {
 
 @end
 
-typedef NS_ENUM(NSInteger, RMCoverInputMode) {
-    RMCoverInputModePINOnly = 0,
-    RMCoverInputModeBiometricReady,
-    RMCoverInputModeBiometricActive,
-};
-
 @implementation RMCoverController {
     NSMutableDictionary<NSNumber *, RMCoverWindow *> *_windowsByDisplay;
     NSMutableString *_pinInput;
     NSString *_statusMessage;
     NSTimeInterval _cooldownUntil;
     NSTimer *_tickTimer;
+    NSTimer *_healthTimer;
     id _screenObserver;
+    NSMutableArray<id> *_lifecycleObservers;
     NSApplicationPresentationOptions _previousPresentationOptions;
     NSRunningApplication *_previousApplication;
     RMCoverInputMode _inputMode;
     NSWindowLevel _coverWindowLevel;
     BOOL _biometricPromptActive;
     BOOL _covering;
+    BOOL _focusRepairPending;
 }
 
 - (instancetype)init {
@@ -296,13 +361,27 @@ typedef NS_ENUM(NSInteger, RMCoverInputMode) {
     return _covering;
 }
 
+- (RMCoverInputMode)inputMode {
+    return _inputMode;
+}
+
 - (NSNumber *)displayIDForScreen:(NSScreen *)screen {
     id number = screen.deviceDescription[@"NSScreenNumber"];
     return [number isKindOfClass:[NSNumber class]] ? (NSNumber *)number : nil;
 }
 
-- (void)applyCoverPresentationOptions {
-    NSApplicationPresentationOptions options =
+- (BOOL)anyDisplayAwake {
+    for (NSScreen *screen in [NSScreen screens]) {
+        NSNumber *displayID = [self displayIDForScreen:screen];
+        if (displayID && !CGDisplayIsAsleep((CGDirectDisplayID)displayID.unsignedIntValue)) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
+- (NSApplicationPresentationOptions)coverPresentationOptions {
+    return
         NSApplicationPresentationHideDock |
         NSApplicationPresentationHideMenuBar |
         NSApplicationPresentationDisableAppleMenu |
@@ -310,7 +389,19 @@ typedef NS_ENUM(NSInteger, RMCoverInputMode) {
         NSApplicationPresentationDisableForceQuit |
         NSApplicationPresentationDisableSessionTermination |
         NSApplicationPresentationDisableHideApplication;
+}
+
+- (void)applyCoverPresentationOptions {
+    NSApplicationPresentationOptions options = [self coverPresentationOptions];
     [NSApp setPresentationOptions:options];
+}
+
+- (void)ensureCoverPresentationOptions {
+    NSApplicationPresentationOptions required = [self coverPresentationOptions];
+    if (([NSApp presentationOptions] & required) != required) {
+        RMDiagnosticLogEvent(@"reapplying cover presentation options");
+        [NSApp setPresentationOptions:required];
+    }
 }
 
 - (void)restorePresentationOptions {
@@ -350,6 +441,12 @@ typedef NS_ENUM(NSInteger, RMCoverInputMode) {
     view.onKeyUp = ^(NSEvent *event) {
         [weakSelf handleKeyUp:event];
     };
+    view.onBiometricClick = ^{
+        [weakSelf handleBiometricButtonClicked];
+    };
+    view.onPINFallbackClick = ^{
+        [weakSelf handlePINFallbackButtonClicked];
+    };
     window.contentView = view;
     [window makeFirstResponder:view];
     [window orderFrontRegardless];
@@ -367,7 +464,7 @@ typedef NS_ENUM(NSInteger, RMCoverInputMode) {
 }
 
 - (void)reassertCover {
-    if (!_covering) {
+    if (!_covering || ![self anyDisplayAwake]) {
         return;
     }
     // The system Touch ID sheet must keep keyboard focus while it is up.
@@ -375,6 +472,7 @@ typedef NS_ENUM(NSInteger, RMCoverInputMode) {
     if (_biometricPromptActive) {
         return;
     }
+    [self ensureCoverPresentationOptions];
     [NSApp activateIgnoringOtherApps:YES];
     for (RMCoverWindow *window in _windowsByDisplay.allValues) {
         [window orderFrontRegardless];
@@ -397,6 +495,7 @@ typedef NS_ENUM(NSInteger, RMCoverInputMode) {
         return;
     }
     _biometricPromptActive = active;
+    RMDiagnosticLogEvent(@"biometric prompt active=%d", active ? 1 : 0);
     if (active) {
         // coreautha displays the system Touch ID sheet at level 1000. Stay
         // above ordinary apps, the Dock and the menu bar, but below that one
@@ -413,6 +512,106 @@ typedef NS_ENUM(NSInteger, RMCoverInputMode) {
     }
     if (!active && _covering) {
         [self reassertCover];
+    }
+}
+
+- (void)setInputMode:(RMCoverInputMode)mode notifyEvenIfUnchanged:(BOOL)forceNotify {
+    BOOL changed = _inputMode != mode;
+    if (changed) {
+        _inputMode = mode;
+        for (RMCoverWindow *window in _windowsByDisplay.allValues) {
+            [self applyInputModeToView:(RMCoverView *)window.contentView];
+        }
+        NSString *name = @"blocked";
+        switch (mode) {
+            case RMCoverInputModePINOnly: name = @"pin-only"; break;
+            case RMCoverInputModeBiometricReady: name = @"biometric-ready"; break;
+            case RMCoverInputModeBiometricActive: name = @"biometric-active"; break;
+            case RMCoverInputModeBlocked:
+            default: break;
+        }
+        RMDiagnosticLogEvent(@"cover input mode=%@", name);
+    }
+    if ((changed || forceNotify) && self.inputModeDidChangeHandler) {
+        self.inputModeDidChangeHandler(mode);
+    }
+}
+
+- (BOOL)coverOwnsKeyboardFocus {
+    NSWindow *keyWindow = NSApp.keyWindow;
+    if (!keyWindow || ![_windowsByDisplay.allValues containsObject:(id)keyWindow] ||
+        !keyWindow.isVisible) {
+        return NO;
+    }
+    return keyWindow.firstResponder == keyWindow.contentView;
+}
+
+- (BOOL)coverWindowsAreReady {
+    if (_windowsByDisplay.count == 0) {
+        return NO;
+    }
+    for (RMCoverWindow *window in _windowsByDisplay.allValues) {
+        if (!window.isVisible || window.level != _coverWindowLevel) {
+            return NO;
+        }
+    }
+    return YES;
+}
+
+- (void)healthCheck {
+    if (!_covering || _biometricPromptActive || ![self anyDisplayAwake]) {
+        return;
+    }
+    NSApplicationPresentationOptions required = [self coverPresentationOptions];
+    BOOL presentationOK = ([NSApp presentationOptions] & required) == required;
+    if ([self coverWindowsAreReady] && [self coverOwnsKeyboardFocus] && presentationOK) {
+        if (_focusRepairPending) {
+            RMDiagnosticLogEvent(@"cover focus recovered");
+            _focusRepairPending = NO;
+        }
+        return;
+    }
+    if (!_focusRepairPending) {
+        _focusRepairPending = YES;
+        BOOL keyWindowIsCover = NSApp.keyWindow != nil &&
+            [_windowsByDisplay.allValues containsObject:(id)NSApp.keyWindow];
+        RMDiagnosticLogEvent(@"cover focus repair needed active=%d keyWindowCover=%d windowsReady=%d presentationOK=%d",
+                             NSApp.isActive ? 1 : 0,
+                             keyWindowIsCover ? 1 : 0,
+                             [self coverWindowsAreReady] ? 1 : 0,
+                             presentationOK ? 1 : 0);
+    }
+    [self reassertCover];
+    if ([self coverWindowsAreReady] && [self coverOwnsKeyboardFocus]) {
+        RMDiagnosticLogEvent(@"cover focus recovered");
+        _focusRepairPending = NO;
+    }
+}
+
+- (void)recoverFocusAfterSystemTransition {
+    if (!_covering || _biometricPromptActive) {
+        return;
+    }
+    [self reassertCover];
+}
+
+- (void)handleBiometricButtonClicked {
+    if (!_covering || _inputMode != RMCoverInputModeBiometricReady || _biometricPromptActive) {
+        return;
+    }
+    [NSApp activateIgnoringOtherApps:YES];
+    if ([self.delegate respondsToSelector:@selector(coverControllerDidRequestBiometricUnlock:)]) {
+        [self.delegate coverControllerDidRequestBiometricUnlock:self];
+    }
+}
+
+- (void)handlePINFallbackButtonClicked {
+    if (!_covering || _inputMode == RMCoverInputModePINOnly) {
+        return;
+    }
+    [NSApp activateIgnoringOtherApps:YES];
+    if ([self.delegate respondsToSelector:@selector(coverControllerDidRequestPINEntry:)]) {
+        [self.delegate coverControllerDidRequestPINEntry:self];
     }
 }
 
@@ -448,6 +647,8 @@ typedef NS_ENUM(NSInteger, RMCoverInputMode) {
         RMCoverView *view = (RMCoverView *)window.contentView;
         view.onKeyDown = nil;
         view.onKeyUp = nil;
+        view.onBiometricClick = nil;
+        view.onPINFallbackClick = nil;
         [window orderOut:nil];
         [window close];
         [_windowsByDisplay removeObjectForKey:displayID];
@@ -471,6 +672,7 @@ typedef NS_ENUM(NSInteger, RMCoverInputMode) {
     _cooldownUntil = 0;
     _inputMode = RMCoverInputModePINOnly;
     _biometricPromptActive = NO;
+    _focusRepairPending = NO;
     _coverWindowLevel = CGShieldingWindowLevel();
     _previousPresentationOptions = [NSApp presentationOptions];
     _previousApplication = [NSWorkspace sharedWorkspace].frontmostApplication;
@@ -493,12 +695,47 @@ typedef NS_ENUM(NSInteger, RMCoverInputMode) {
                     (void)note;
                     [weakSelf syncWindowsToScreens];
                 }];
+    _lifecycleObservers = [NSMutableArray array];
+    NSNotificationCenter *applicationCenter = [NSNotificationCenter defaultCenter];
+    NSNotificationCenter *workspaceCenter = [NSWorkspace sharedWorkspace].notificationCenter;
+    void (^focusRecovery)(NSNotification *) = ^(NSNotification *note) {
+        (void)note;
+        [weakSelf recoverFocusAfterSystemTransition];
+    };
+    [_lifecycleObservers addObject:[workspaceCenter
+        addObserverForName:NSWorkspaceDidWakeNotification
+                    object:nil
+                     queue:[NSOperationQueue mainQueue]
+                usingBlock:focusRecovery]];
+    [_lifecycleObservers addObject:[workspaceCenter
+        addObserverForName:NSWorkspaceScreensDidWakeNotification
+                    object:nil
+                     queue:[NSOperationQueue mainQueue]
+                usingBlock:focusRecovery]];
+    [_lifecycleObservers addObject:[workspaceCenter
+        addObserverForName:NSWorkspaceSessionDidBecomeActiveNotification
+                    object:nil
+                     queue:[NSOperationQueue mainQueue]
+                usingBlock:focusRecovery]];
+    [_lifecycleObservers addObject:[applicationCenter
+        addObserverForName:NSApplicationDidBecomeActiveNotification
+                    object:nil
+                     queue:[NSOperationQueue mainQueue]
+                usingBlock:focusRecovery]];
     _tickTimer = [NSTimer timerWithTimeInterval:0.5
                                          target:self
                                        selector:@selector(tick)
                                        userInfo:nil
                                         repeats:YES];
     [[NSRunLoop mainRunLoop] addTimer:_tickTimer forMode:NSRunLoopCommonModes];
+    _healthTimer = [NSTimer timerWithTimeInterval:1.0
+                                           target:self
+                                         selector:@selector(healthCheck)
+                                         userInfo:nil
+                                          repeats:YES];
+    _healthTimer.tolerance = 0.2;
+    [[NSRunLoop mainRunLoop] addTimer:_healthTimer forMode:NSRunLoopCommonModes];
+    [self setInputMode:_inputMode notifyEvenIfUnchanged:YES];
     [self reassertCover];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.12 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
@@ -519,14 +756,26 @@ typedef NS_ENUM(NSInteger, RMCoverInputMode) {
         [[NSNotificationCenter defaultCenter] removeObserver:_screenObserver];
         _screenObserver = nil;
     }
+    for (id observer in _lifecycleObservers) {
+        [[NSNotificationCenter defaultCenter] removeObserver:observer];
+        [[NSWorkspace sharedWorkspace].notificationCenter removeObserver:observer];
+    }
+    [_lifecycleObservers removeAllObjects];
+    _lifecycleObservers = nil;
     if (_tickTimer) {
         [_tickTimer invalidate];
         _tickTimer = nil;
+    }
+    if (_healthTimer) {
+        [_healthTimer invalidate];
+        _healthTimer = nil;
     }
     for (RMCoverWindow *window in _windowsByDisplay.allValues) {
         RMCoverView *view = (RMCoverView *)window.contentView;
         view.onKeyDown = nil;
         view.onKeyUp = nil;
+        view.onBiometricClick = nil;
+        view.onPINFallbackClick = nil;
         [window orderOut:nil];
         [window close];
     }
@@ -543,6 +792,8 @@ typedef NS_ENUM(NSInteger, RMCoverInputMode) {
     _inputMode = RMCoverInputModePINOnly;
     _biometricPromptActive = NO;
     _coverWindowLevel = CGShieldingWindowLevel();
+    _focusRepairPending = NO;
+    [self setInputMode:RMCoverInputModeBlocked notifyEvenIfUnchanged:NO];
 }
 
 - (void)refreshPINViews {
@@ -583,11 +834,7 @@ typedef NS_ENUM(NSInteger, RMCoverInputMode) {
     if (!_covering) {
         return;
     }
-    _inputMode = RMCoverInputModeBiometricReady;
-    for (RMCoverWindow *window in _windowsByDisplay.allValues) {
-        RMCoverView *view = (RMCoverView *)window.contentView;
-        [view showBiometricReady];
-    }
+    [self setInputMode:RMCoverInputModeBiometricReady notifyEvenIfUnchanged:NO];
     [self setStatusMessage:message];
 }
 
@@ -599,11 +846,7 @@ typedef NS_ENUM(NSInteger, RMCoverInputMode) {
     if (!_covering) {
         return;
     }
-    _inputMode = RMCoverInputModeBiometricActive;
-    for (RMCoverWindow *window in _windowsByDisplay.allValues) {
-        RMCoverView *view = (RMCoverView *)window.contentView;
-        [view showBiometricPrompt];
-    }
+    [self setInputMode:RMCoverInputModeBiometricActive notifyEvenIfUnchanged:NO];
     [self setStatusMessage:@""];
 }
 
@@ -611,11 +854,7 @@ typedef NS_ENUM(NSInteger, RMCoverInputMode) {
     if (!_covering) {
         return;
     }
-    _inputMode = RMCoverInputModePINOnly;
-    for (RMCoverWindow *window in _windowsByDisplay.allValues) {
-        RMCoverView *view = (RMCoverView *)window.contentView;
-        [view showPINEntry];
-    }
+    [self setInputMode:RMCoverInputModePINOnly notifyEvenIfUnchanged:NO];
     [self setStatusMessage:message];
 }
 
@@ -647,6 +886,17 @@ typedef NS_ENUM(NSInteger, RMCoverInputMode) {
     } else {
         _cooldownUntil = 0;
         [self setStatusMessage:@"PIN 错误，请重试"];
+    }
+}
+
+- (void)handleInputEvent:(NSEvent *)event {
+    if (!_covering) {
+        return;
+    }
+    if (event.type == NSEventTypeKeyDown) {
+        [self handleKeyDown:event];
+    } else if (event.type == NSEventTypeKeyUp) {
+        [self handleKeyUp:event];
     }
 }
 

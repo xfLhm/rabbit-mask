@@ -57,6 +57,7 @@ static void testStartedAndSuccess(void) {
 
     check([coordinator beginSession] == RMBiometricStartResultStarted, @"可用时发起一次指纹会话");
     check(fake.authenticateCalls == 1, @"自动只调用一次系统认证");
+    check(coordinator.isSessionActive, @"发起后会话标记为进行中");
     check(events.count == 0, @"系统尚未返回时不提前解锁");
 
     void (^completion)(RMBiometricAuthOutcome) = fake.completion;
@@ -64,6 +65,7 @@ static void testStartedAndSuccess(void) {
     drainMainQueue();
     check(events.count == 1 && events.firstObject.integerValue == RMBiometricUnlockEventAuthenticated,
           @"指纹成功只上报一次解锁事件");
+    check(!coordinator.isSessionActive, @"成功回调后会话结束");
 
     completion(RMBiometricAuthOutcomeSuccess);
     drainMainQueue();
@@ -100,7 +102,7 @@ static void testOutcomeMapping(void) {
         { RMBiometricAuthOutcomeLockedOut, RMBiometricUnlockEventLockedOut, YES, @"系统锁定映射为锁定状态" },
         { RMBiometricAuthOutcomeNotEnrolled, RMBiometricUnlockEventUnavailable, YES, @"运行中失去指纹录入映射为不可用" },
         { RMBiometricAuthOutcomeUnavailable, RMBiometricUnlockEventUnavailable, YES, @"运行中硬件不可用映射为不可用" },
-        { RMBiometricAuthOutcomeApplicationCancel, RMBiometricUnlockEventCancelled, NO, @"应用主动取消失效后不再更新界面" },
+        { RMBiometricAuthOutcomeApplicationCancel, RMBiometricUnlockEventCancelled, YES, @"当前会话被外部取消也必须复位界面" },
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         FakeAuthenticator *fake = [[FakeAuthenticator alloc] init];
@@ -149,6 +151,7 @@ static void testStaleSessionIsIgnored(void) {
     [coordinator beginSession];
     void (^firstCompletion)(RMBiometricAuthOutcome) = fake.completion;
     [coordinator endSession];
+    check(!coordinator.isSessionActive, @"主动结束会话会清除进行中标记");
     [coordinator beginSession];
     fake.completion(RMBiometricAuthOutcomeFailed);
     drainMainQueue();
