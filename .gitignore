@@ -1,0 +1,21 @@
+.DS_Store
+**/.DS_Store
+
+# Local builds, test binaries, logs, and release archives
+.build/
+**/.build/
+dist/
+**/dist/
+*.log
+
+# Signing material: only the public certificate and requirement are tracked
+*.p12
+*.pfx
+*.key
+*.pem
+*.mobileprovision
+
+# Local-only state and credentials
+.env
+.env.*
+.rabbitmask-local/
