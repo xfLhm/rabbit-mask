@@ -5,8 +5,8 @@
 set -euo pipefail
 
 SOURCE_REPO="https://github.com/xfLhm/rabbit-mask.git"
-SOURCE_TAG="v0.3.4"
-SOURCE_COMMIT="34c1807292d2a6d69648b19c799d964e931d885a"
+SOURCE_TAG="v0.3.5"
+SOURCE_COMMIT="99356a9baef555c8d028020ffdc10c4913467623"
 DEFAULT_INSTALL_ROOT="/Applications"
 APP_NAME="兔子遮罩.app"
 
