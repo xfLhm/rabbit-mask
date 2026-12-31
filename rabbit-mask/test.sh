@@ -34,6 +34,23 @@ COMMON=(
 
 "$ROOT/.build/biometric_test"
 
+"$CLANG" "${COMMON[@]}" \
+  "$ROOT/Tests/UpdateTest.m" \
+  "$ROOT/Sources/RMUpdateManifest.m" \
+  "$ROOT/Sources/RMUpdateVerifier.m" \
+  "$ROOT/Sources/RMUpdateInstaller.m" \
+  -framework Foundation \
+  -framework Security \
+  -o "$ROOT/.build/update_test"
+
+if [ -d "$ROOT/dist/兔子遮罩.app" ] && [ -f "$ROOT/signing/expected-requirement.txt" ]; then
+  RABBITMASK_SIGNED_FIXTURE="$ROOT/dist/兔子遮罩.app" \
+  RABBITMASK_EXPECTED_REQUIREMENT="$ROOT/signing/expected-requirement.txt" \
+  "$ROOT/.build/update_test"
+else
+  "$ROOT/.build/update_test"
+fi
+
 if [ "${1:-}" = "--cover" ]; then
   echo "即将运行遮罩冒烟测试：屏幕会短暂显示遮罩，自动测试一次错误 PIN 和一次正确 PIN 后退出。"
   "$CLANG" "${COMMON[@]}" \

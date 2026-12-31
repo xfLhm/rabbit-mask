@@ -7,6 +7,8 @@
 dist/
 **/dist/
 *.log
+__pycache__/
+*.pyc
 
 # Signing material: only the public certificate and requirement are tracked
 *.p12

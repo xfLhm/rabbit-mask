@@ -5,24 +5,29 @@
 #import "RMBiometricUnlockCoordinator.h"
 #import "RMPinStore.h"
 #import "RMSetupWindowController.h"
+#import "RMUpdateController.h"
 #import <ApplicationServices/ApplicationServices.h>
 #import <unistd.h>
 
 static NSString * const RMCoverRequestNotification = @"local.rabbitmask.coverRequest";
 
-@interface RMAppDelegate () <RMCoverControllerDelegate>
+@interface RMAppDelegate () <RMCoverControllerDelegate, RMUpdateControllerDelegate>
 @property (nonatomic, strong) NSStatusItem *statusItem;
+@property (nonatomic, strong) NSMenuItem *updateStatusItem;
 @property (nonatomic, strong) RMPinStore *pinStore;
 @property (nonatomic, strong) RMCoverController *coverController;
 @property (nonatomic, strong) RMSetupWindowController *setupWindowController;
 @property (nonatomic, strong) RMInputTrap *inputTrap;
 @property (nonatomic, strong) RMKeepAwake *keepAwake;
 @property (nonatomic, strong) RMBiometricUnlockCoordinator *biometricCoordinator;
+@property (nonatomic, strong) RMUpdateController *updateController;
 @property (nonatomic, assign) BOOL covering;
 @property (nonatomic, assign) BOOL biometricPromptActive;
 @property (nonatomic, assign) BOOL launched;
 @property (nonatomic, assign) BOOL pendingCoverRequest;
 @property (nonatomic, assign) BOOL shouldExitForSingleInstance;
+@property (nonatomic, assign) BOOL handoffLaunch;
+@property (nonatomic, copy) NSString *pendingHandoffToken;
 @end
 
 @implementation RMAppDelegate
@@ -42,7 +47,9 @@ static NSString * const RMCoverRequestNotification = @"local.rabbitmask.coverReq
 
 - (void)applicationWillFinishLaunching:(NSNotification *)notification {
     (void)notification;
-    if ([self hasAnotherRunningInstance]) {
+    self.pendingHandoffToken = [RMUpdateController validatedHandoffTokenForCurrentProcess];
+    self.handoffLaunch = self.pendingHandoffToken.length > 0;
+    if (!self.handoffLaunch && [self hasAnotherRunningInstance]) {
         self.shouldExitForSingleInstance = YES;
         [[NSDistributedNotificationCenter defaultCenter]
             postNotificationName:RMCoverRequestNotification
@@ -79,10 +86,19 @@ static NSString * const RMCoverRequestNotification = @"local.rabbitmask.coverReq
     };
     self.inputTrap = [[RMInputTrap alloc] init];
     self.keepAwake = [[RMKeepAwake alloc] init];
+    self.updateController = [[RMUpdateController alloc] init];
+    self.updateController.delegate = self;
     [self setupMainMenu];
     [self setupStatusItem];
     self.launched = YES;
 
+    if (self.handoffLaunch) {
+        NSString *token = self.pendingHandoffToken;
+        self.pendingHandoffToken = nil;
+        [self.updateController startWithHandoffToken:token];
+        return;
+    }
+    [self.updateController start];
     if (self.pendingCoverRequest) {
         self.pendingCoverRequest = NO;
     }
@@ -113,6 +129,12 @@ static NSString * const RMCoverRequestNotification = @"local.rabbitmask.coverReq
     settingsItem.target = self;
     [menu addItem:settingsItem];
 
+    self.updateStatusItem = [[NSMenuItem alloc] initWithTitle:@"" action:nil keyEquivalent:@""];
+    self.updateStatusItem.enabled = NO;
+    self.updateStatusItem.toolTip = @"自动更新只接受本机更新目录中、由同一固定证书签名的应用";
+    [menu addItem:self.updateStatusItem];
+    [self refreshUpdateStatus];
+
     [menu addItem:[NSMenuItem separatorItem]];
 
     NSMenuItem *quitItem = [[NSMenuItem alloc] initWithTitle:@"退出"
@@ -121,6 +143,16 @@ static NSString * const RMCoverRequestNotification = @"local.rabbitmask.coverReq
     quitItem.target = self;
     [menu addItem:quitItem];
     self.statusItem.menu = menu;
+}
+
+- (void)refreshUpdateStatus {
+    if (!self.updateStatusItem) {
+        return;
+    }
+    NSString *text = self.updateController.statusText;
+    self.updateStatusItem.title = text.length > 0
+        ? text
+        : [NSString stringWithFormat:@"版本 %@", self.updateController.currentVersion];
 }
 
 - (void)setupMainMenu {
@@ -185,6 +217,10 @@ static NSString * const RMCoverRequestNotification = @"local.rabbitmask.coverReq
 }
 
 - (void)handleOpenRequest {
+    if (self.updateController.transitionActive) {
+        self.pendingCoverRequest = YES;
+        return;
+    }
     if (self.covering || self.coverController.isCovering) {
         [self.coverController reassertCover];
         return;
@@ -203,6 +239,10 @@ static NSString * const RMCoverRequestNotification = @"local.rabbitmask.coverReq
 }
 
 - (BOOL)beginCovering {
+    if (self.updateController.transitionActive) {
+        self.pendingCoverRequest = YES;
+        return NO;
+    }
     if (self.covering) {
         [self.coverController reassertCover];
         return YES;
@@ -246,6 +286,14 @@ static NSString * const RMCoverRequestNotification = @"local.rabbitmask.coverReq
     [self.inputTrap stop];
     [self.coverController endCovering];
     [self.keepAwake stop];
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        RMAppDelegate *strongSelf = weakSelf;
+        if (!strongSelf || !strongSelf.launched) {
+            return;
+        }
+        [strongSelf.updateController reevaluateNow];
+    });
 }
 
 - (void)prepareBiometricUnlock {
@@ -427,7 +475,7 @@ static NSString * const RMCoverRequestNotification = @"local.rabbitmask.coverReq
 
 - (void)settingsAction:(id)sender {
     (void)sender;
-    if (self.covering) {
+    if (self.covering || self.updateController.transitionActive) {
         return;
     }
     [self showSetupWindowWithMessage:@"" isError:NO];
@@ -435,7 +483,7 @@ static NSString * const RMCoverRequestNotification = @"local.rabbitmask.coverReq
 
 - (void)quitAction:(id)sender {
     (void)sender;
-    if (self.covering) {
+    if (self.covering || self.updateController.transitionActive) {
         return;
     }
     [NSApp terminate:nil];
@@ -444,6 +492,10 @@ static NSString * const RMCoverRequestNotification = @"local.rabbitmask.coverReq
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)sender hasVisibleWindows:(BOOL)flag {
     (void)sender;
     (void)flag;
+    if (self.updateController.transitionActive) {
+        self.pendingCoverRequest = YES;
+        return NO;
+    }
     if (self.covering) {
         [self.coverController reassertCover];
         return NO;
@@ -482,8 +534,70 @@ static NSString * const RMCoverRequestNotification = @"local.rabbitmask.coverReq
     });
 }
 
+#pragma mark - RMUpdateControllerDelegate
+
+- (BOOL)updateControllerCanApplyUpdate:(RMUpdateController *)controller {
+    (void)controller;
+    if (!self.launched || self.covering || self.coverController.isCovering ||
+        self.biometricPromptActive || self.inputTrap.running || self.keepAwake.isActive) {
+        return NO;
+    }
+    if (self.setupWindowController.window.isVisible || NSApp.modalWindow != nil) {
+        return NO;
+    }
+    return !self.updateController.transitionActive;
+}
+
+- (void)updateControllerWillBeginUpdateTransition:(RMUpdateController *)controller {
+    (void)controller;
+    [self refreshUpdateStatus];
+}
+
+- (void)updateController:(RMUpdateController *)controller didEndUpdateAttemptWithError:(NSError *)error {
+    (void)controller;
+    (void)error;
+    [self refreshUpdateStatus];
+    if (self.pendingCoverRequest && self.launched) {
+        self.pendingCoverRequest = NO;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self handleOpenRequest];
+        });
+    }
+}
+
+- (void)updateControllerDidHandOffToNewVersion:(RMUpdateController *)controller {
+    (void)controller;
+    [self refreshUpdateStatus];
+    if (self.pendingCoverRequest) {
+        self.pendingCoverRequest = NO;
+        [[NSDistributedNotificationCenter defaultCenter]
+            postNotificationName:RMCoverRequestNotification
+                          object:nil
+                        userInfo:nil
+              deliverImmediately:YES];
+    }
+    [NSApp terminate:nil];
+}
+
+- (void)updateControllerDidCompleteHandoffLaunch:(RMUpdateController *)controller {
+    (void)controller;
+    [self refreshUpdateStatus];
+    if (self.pendingCoverRequest && self.launched) {
+        self.pendingCoverRequest = NO;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self handleOpenRequest];
+        });
+    }
+}
+
+- (void)updateControllerDidChangeStatus:(RMUpdateController *)controller {
+    (void)controller;
+    [self refreshUpdateStatus];
+}
+
 - (void)applicationWillTerminate:(NSNotification *)notification {
     (void)notification;
+    [self.updateController stop];
     if (self.covering) {
         [self stopCovering];
     }
