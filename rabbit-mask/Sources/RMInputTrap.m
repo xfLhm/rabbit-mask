@@ -27,6 +27,13 @@ static CGEventRef RMInputTrapCallback(CGEventTapProxy proxy,
     }
 }
 
+- (void)reassertEnabled {
+    if (_tap && !CGEventTapIsEnabled(_tap)) {
+        CGEventTapEnable(_tap, true);
+        RMDiagnosticLogEvent(@"event tap re-enabled after system transition");
+    }
+}
+
 - (BOOL)start {
     if (_tap) {
         return YES;

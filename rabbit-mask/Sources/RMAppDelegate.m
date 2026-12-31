@@ -208,6 +208,9 @@ static NSString * const RMCoverRequestNotification = @"local.rabbitmask.coverReq
                          self.biometricPromptActive ? 1 : 0);
     [self interruptBiometricAttemptForSystemChangeWithReason:@"wake"
                                                       message:@"验证已中断，请重新点击或按空格使用 Touch ID"];
+    if (self.covering) {
+        [self.inputTrap reassertEnabled];
+    }
     [self.coverController recoverFocusAfterSystemTransition];
     __weak typeof(self) weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)),
