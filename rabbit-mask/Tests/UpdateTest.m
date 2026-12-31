@@ -4,6 +4,7 @@
 #import "RMUpdateManifest.h"
 #import "RMUpdateVerifier.h"
 #import "RMUpdateInstaller.h"
+#import "RMUpdateController.h"
 
 static int failures = 0;
 
@@ -106,6 +107,13 @@ int main(void) {
         error = nil;
         NSString *adHocRequirement = [RMUpdateVerifier stableDesignatedRequirementWithError:&error];
         check(adHocRequirement == nil && error != nil, @"ad-hoc 测试程序不能启用自动更新");
+
+        RMUpdateController *updateController = [[RMUpdateController alloc] init];
+        check([updateController.feedDirectoryURL isKindOfClass:[NSURL class]] &&
+              [updateController.feedDirectoryURL.lastPathComponent isEqualToString:@"Updates"],
+              @"更新控制器初始化时得到本机 Updates 目录 URL");
+        check([RMUpdateController validatedHandoffTokenForCurrentProcess] == nil,
+              @"普通启动不会误认为自己是更新交接进程");
 
         NSString *installed = [directory stringByAppendingPathComponent:@"Installed.app"];
         NSString *candidate = [directory stringByAppendingPathComponent:@".RabbitMask-Update-test.app"];

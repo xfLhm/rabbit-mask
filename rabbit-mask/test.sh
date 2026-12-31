@@ -39,7 +39,9 @@ COMMON=(
   "$ROOT/Sources/RMUpdateManifest.m" \
   "$ROOT/Sources/RMUpdateVerifier.m" \
   "$ROOT/Sources/RMUpdateInstaller.m" \
+  "$ROOT/Sources/RMUpdateController.m" \
   -framework Foundation \
+  -framework Cocoa \
   -framework Security \
   -o "$ROOT/.build/update_test"
 

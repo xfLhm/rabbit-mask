@@ -27,7 +27,7 @@ static NSURL *RMDefaultUpdatesDirectoryURL(void) {
     if (base.length == 0) {
         base = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support"];
     }
-    return [[base stringByAppendingPathComponent:@"RabbitMask/Updates"] copy];
+    return [NSURL fileURLWithPath:[base stringByAppendingPathComponent:@"RabbitMask/Updates"] isDirectory:YES];
 }
 
 static NSDictionary * _Nullable RMReadJSONDictionary(NSURL *url) {
