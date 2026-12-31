@@ -6,7 +6,7 @@
 >
 > **官网**：[xfLhm.github.io/rabbit-mask](https://xfLhm.github.io/rabbit-mask/)　·　**让 AI 安装**：[ai-install 分支](https://github.com/xfLhm/rabbit-mask/tree/ai-install)
 
-**当前状态（2026-12-31）**：已经交付并实机验证版本 0.3.3，源码和构建说明见 [rabbit-mask/README.md](rabbit-mask/README.md)，应用已安装到 `/Applications/兔子遮罩.app`，公开源码在 [xfLhm/rabbit-mask](https://github.com/xfLhm/rabbit-mask)。本版用 Objective-C + clang 实现；包含原创兔子应用图标与遮罩徽记、Dock 图标、应用菜单、菜单栏状态项、打开即遮挡、墨绿/墨蓝暗色流动背景、4 位 PIN、Touch ID 与 PIN 回退、输入拦截、防休眠，以及 0.3.0 起新增的**固定签名和本机自动更新**。更新器只在未遮挡、未验证指纹、没有设置窗口时切换；安装包由当前应用自己的签名要求验证，原子替换失败会回切旧版。从 0.2.2 的 ad-hoc 签名迁移到固定签名需要最后一次重新授权；0.3.2 到 0.3.3 的实机自动切换已完成，签名要求和系统授权均保持不变。小组件、视频壁纸等仍属于尚未实现的完整方案；实际状态以项目 README 和 [热更新方案](04-热更新与固定签名方案.md) 为准。
+**当前状态（2026-12-31）**：已经交付版本 0.3.4；自动测试、固定签名构建、全屏遮罩冒烟和 0.3.3 → 0.3.4 自动更新均通过，整机进入系统睡眠或锁屏后的手工复验还待确认。源码和构建说明见 [rabbit-mask/README.md](rabbit-mask/README.md)，应用已安装到 `/Applications/兔子遮罩.app`，公开源码在 [xfLhm/rabbit-mask](https://github.com/xfLhm/rabbit-mask)。本版用 Objective-C + clang 实现；包含原创兔子应用图标与遮罩徽记、Dock 图标、应用菜单、菜单栏状态项、打开即遮挡、墨绿/墨蓝暗色流动背景、4 位 PIN、Touch ID 与 PIN 回退、输入拦截、防休眠，以及 0.3.0 起新增的**固定签名和本机自动更新**。更新器只在未遮挡、未验证指纹、没有设置窗口时切换；安装包由当前应用自己的签名要求验证，原子替换失败会回切旧版。从 0.2.2 的 ad-hoc 签名迁移到固定签名需要最后一次重新授权；0.3.2 到 0.3.4 的实机自动切换已完成。0.3.4 修复了锁屏/唤醒后遮罩失去输入焦点、点击无效和指纹取消卡住的问题，并加入可点击的 Touch ID 与“改用 4 位 PIN”入口、焦点恢复和本机诊断日志。小组件、视频壁纸等仍属于尚未实现的完整方案；实际状态以项目 README 和 [热更新方案](04-热更新与固定签名方案.md) 为准。
 
 ## 文档怎么读
 
@@ -76,7 +76,7 @@
 - 界面：应用图标是一只从隐私遮帘后探出头的暖白色兔子；遮罩顶部使用同一兔子的剪影，背景为近黑的墨绿、深海蓝和极暗暖光，光晕缓慢漂移、变色并自动响应系统“减弱动态效果”。
 - 解锁：遮罩出现后停在可点击的 Touch ID 待命界面，不自动请求指纹、可无限等待；回来后点击 Touch ID 区域或按空格/回车才发起系统验证，也可用“改用 4 位 PIN”或直接输入 PIN。正常遮挡与 PIN 界面的获准按键由拦截器直接交给遮罩，不依赖窗口焦点；左键可单击遮罩控件，始终不会穿透到下层应用。指纹验证期间，遮罩临时位于系统 Touch ID 确认窗下方、普通应用和菜单栏上方，系统窗口及其“取消 / 使用 PIN”按钮可以正常看到和左键操作；认证结束、失败、取消、锁屏唤醒打断或窗口关闭后立刻恢复最高遮罩层级。睡眠、亮屏、锁屏和焦点变化后会重新核对遮罩并恢复置前；被中断的指纹回到待命，需重新主动发起，不会自动解锁或退出遮挡。仍保留 4 位 PIN 回退；Touch ID 不读取或保存指纹模板，也不提供 Mac 账户密码回退。诊断状态写入 `~/Library/Logs/RabbitMask/rabbitmask.log`，不记录 PIN 或按键内容。
 - 构建与发布：`cd rabbit-mask && ./build.sh` 输出固定签名的 `dist/兔子遮罩.app`；正常迭代使用 `./scripts/release.sh <版本号> "<说明>"`，它会测试、构建、推送 GitHub，并把已签名版本发布到本机更新源。
-- 已安装：`/Applications/兔子遮罩.app`（公开版本 0.3.3，本机固定签名身份 `RabbitMask Local Signing` 的 designated requirement 为 `identifier "local.rabbitmask" and certificate root = H"1532dd5b..."`；没有安装新的大型依赖）。
+- 已安装：`/Applications/兔子遮罩.app`（公开版本 0.3.4，本机固定签名身份 `RabbitMask Local Signing` 的 designated requirement 为 `identifier "local.rabbitmask" and certificate root = H"1532dd5b..."`；没有安装新的大型依赖）。
 - 更新：运行中的正式安装版在空闲时读取 `~/Library/Application Support/RabbitMask/Updates/`，校验后自动切换到新进程；遮挡、指纹和设置窗口期间延后。GitHub 只保存源码和版本标签，应用不联网。
 - 当前入口：聚焦搜索打开/重新打开应用、`rabbitmask://cover`、左上角“兔子遮罩”菜单、Dock 右键菜单和菜单栏“立即遮挡”
 - 首次使用、辅助功能授权、PIN 设置/修改/忘记处理、验证结果和已知限制详见项目 README。
